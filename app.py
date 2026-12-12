@@ -1,4 +1,4 @@
-import os,re,uuid,time,base64,secrets,asyncio,threading,json,hashlib,html,urllib.request,urllib.error,urllib.parse
+import os,re,uuid,time,base64,secrets,asyncio,threading,json,hashlib,html,contextvars,urllib.request,urllib.error,urllib.parse
 from datetime import datetime,timezone
 from functools import wraps
 from urllib.parse import urlparse,quote
@@ -10,6 +10,7 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 app=Flask(__name__); app.secret_key=secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
+PANEL_CTX=contextvars.ContextVar("panel_ctx",default="default")
 STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"مشتی","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_api_key":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
 CORE="Sukot-Core"
 INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
@@ -290,9 +291,10 @@ def logs():
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
 
 # Direct HTTPS integration with the مشتی / PasarGuard panel using a panel API key.
-def panel_api(method, path, payload=None):
- s=STATE["settings"]; base=(s.get("panel_url") or "").strip().rstrip("/")
- key=(s.get("panel_api_key") or "").strip()
+def panel_api(method, path, payload=None, panel_id=None):
+ p=get_panel(panel_id or PANEL_CTX.get())
+ base=(p.get("panel_url") or "").strip().rstrip("/")
+ key=(p.get("panel_api_key") or "").strip()
  if not base: raise ValueError("آدرس پنل مشتی ثبت نشده است.")
  if not key: raise ValueError("API Key پنل مشتی ثبت نشده است.")
  data=json.dumps(payload).encode() if payload is not None else None
@@ -341,17 +343,58 @@ def db():
   con.close()
 def init_db():
  with db() as con:
-  con.execute('CREATE TABLE IF NOT EXISTS subscriptions (username TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL)')
+  con.execute('CREATE TABLE IF NOT EXISTS panels (id TEXT PRIMARY KEY, name TEXT NOT NULL, panel_url TEXT NOT NULL, panel_api_key TEXT NOT NULL, created_at TEXT NOT NULL)')
+  if not con.execute("SELECT 1 FROM panels LIMIT 1").fetchone():
+   st=STATE["settings"]; con.execute("INSERT INTO panels VALUES(?,?,?,?,?)",("default","پنل اول",st.get("panel_url",""),st.get("panel_api_key",""),datetime.now(timezone.utc).isoformat()))
   cols={r[1] for r in con.execute('PRAGMA table_info(subscriptions)').fetchall()}
-  if 'source_url' not in cols: con.execute('ALTER TABLE subscriptions ADD COLUMN source_url TEXT')
-  con.execute('CREATE TABLE IF NOT EXISTS subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
-  con.execute('CREATE TABLE IF NOT EXISTS subscription_name_overrides (username TEXT NOT NULL, config_key TEXT NOT NULL, custom_name TEXT NOT NULL, PRIMARY KEY(username,config_key))')
-def subscription_token(username):
+  if cols and 'panel_id' not in cols:
+   con.execute('ALTER TABLE subscriptions RENAME TO subscriptions_legacy')
+   con.execute('CREATE TABLE subscriptions (panel_id TEXT NOT NULL, username TEXT NOT NULL, token TEXT UNIQUE NOT NULL, source_url TEXT, PRIMARY KEY(panel_id,username))')
+   oldcols={r[1] for r in con.execute('PRAGMA table_info(subscriptions_legacy)').fetchall()}
+   source="source_url" if "source_url" in oldcols else "NULL"
+   con.execute(f'INSERT INTO subscriptions(panel_id,username,token,source_url) SELECT "default",username,token,{source} FROM subscriptions_legacy')
+   con.execute('DROP TABLE subscriptions_legacy')
+  else:
+   con.execute('CREATE TABLE IF NOT EXISTS subscriptions (panel_id TEXT NOT NULL, username TEXT NOT NULL, token TEXT UNIQUE NOT NULL, source_url TEXT, PRIMARY KEY(panel_id,username))')
+  cols={r[1] for r in con.execute('PRAGMA table_info(subscription_configs)').fetchall()}
+  if cols and 'panel_id' not in cols:
+   con.execute('ALTER TABLE subscription_configs RENAME TO subscription_configs_legacy')
+   con.execute('CREATE TABLE subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, panel_id TEXT NOT NULL, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
+   con.execute('INSERT INTO subscription_configs(id,panel_id,username,label,uri,enabled,created_at) SELECT id,"default",username,label,uri,enabled,created_at FROM subscription_configs_legacy')
+   con.execute('DROP TABLE subscription_configs_legacy')
+  else:
+   con.execute('CREATE TABLE IF NOT EXISTS subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, panel_id TEXT NOT NULL, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
+  cols={r[1] for r in con.execute('PRAGMA table_info(subscription_name_overrides)').fetchall()}
+  if cols and 'panel_id' not in cols:
+   con.execute('ALTER TABLE subscription_name_overrides RENAME TO subscription_name_overrides_legacy')
+   con.execute('CREATE TABLE subscription_name_overrides (panel_id TEXT NOT NULL, username TEXT NOT NULL, config_key TEXT NOT NULL, custom_name TEXT NOT NULL, PRIMARY KEY(panel_id,username,config_key))')
+   con.execute('INSERT INTO subscription_name_overrides SELECT "default",username,config_key,custom_name FROM subscription_name_overrides_legacy')
+   con.execute('DROP TABLE subscription_name_overrides_legacy')
+  else:
+   con.execute('CREATE TABLE IF NOT EXISTS subscription_name_overrides (panel_id TEXT NOT NULL, username TEXT NOT NULL, config_key TEXT NOT NULL, custom_name TEXT NOT NULL, PRIMARY KEY(panel_id,username,config_key))')
+
+def get_panel(panel_id=None):
+ pid=panel_id or "default"
+ with db() as con: row=con.execute("SELECT id,name,panel_url,panel_api_key FROM panels WHERE id=?",(pid,)).fetchone()
+ if not row: raise ValueError("پنل انتخاب‌شده وجود ندارد.")
+ return dict(row)
+
+def all_panels():
+ with db() as con: return [dict(x) for x in con.execute("SELECT id,name,panel_url,panel_api_key FROM panels ORDER BY created_at").fetchall()]
+
+@app.before_request
+def choose_panel_context():
+ if request.path.startswith("/s/"): return
+ pid=request.values.get("panel_id") or request.args.get("panel_id")
+ if pid: session["active_panel_id"]=pid
+ PANEL_CTX.set(session.get("active_panel_id","default"))
+def subscription_token(username,panel_id=None):
+ pid=panel_id or PANEL_CTX.get()
  with db() as con:
-  row=con.execute('SELECT token FROM subscriptions WHERE username=?',(username,)).fetchone()
+  row=con.execute('SELECT token FROM subscriptions WHERE panel_id=? AND username=?',(pid,username)).fetchone()
   if row:return row['token']
   token=secrets.token_urlsafe(36)
-  con.execute('INSERT INTO subscriptions(username,token) VALUES(?,?)',(username,token))
+  con.execute('INSERT INTO subscriptions(panel_id,username,token) VALUES(?,?,?)',(pid,username,token))
   return token
 init_db()
 
@@ -437,13 +480,13 @@ def panel_user_configs(username):
    owner=con.execute('SELECT source_url FROM subscriptions WHERE username=?',(username,)).fetchone()
   source_url=(owner['source_url'] if owner else '') or str(detail.get('subscription_url') or '')
   if source_url and not source_url.startswith(('https://','http://')):
-   source_url=STATE['settings'].get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
+   source_url=get_panel(owner['panel_id']).get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
   if source_url:
    with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE username=?',(source_url,username))
   upstream=[]
   upstream_error=''
   if source_url:
-   try: upstream=fetch_main_subscription(source_url)
+   try: upstream=fetch_main_subscription(source_url,owner['panel_id'])
    except Exception as e: upstream_error=str(e)[:160]
   if request.method=='POST':
    action=request.form.get('action','')
@@ -498,10 +541,10 @@ def panel_user_configs(username):
  except Exception as e:
   return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{html.escape(str(e)[:250])}</p><a class="btn" href="/panel-users">بازگشت</a></div>','خطا')
 
-def subscription_display_name(username):
+def subscription_display_name(username,panel_id=None):
  # First profile name includes live remaining quota and expiry information.
  try:
-  u=panel_api('GET','/api/user/by-username/'+quote(str(username),safe=''))
+  u=panel_api('GET','/api/user/by-username/'+quote(str(username),safe=''),panel_id=panel_id)
   used=max(0,int(u.get('used_traffic') or 0))
   limit=max(0,int(u.get('data_limit') or 0))
   volume=f'{max(0,limit-used)/1024**3:.2f}GB' if limit else 'Unlimited'
@@ -539,9 +582,9 @@ def apply_subscription_display_name(uri, display_name):
    pass
  return urllib.parse.urlunsplit((parts.scheme,parts.netloc,parts.path,parts.query,urllib.parse.quote(display_name,safe='')))
 
-def fetch_main_subscription(source_url):
+def fetch_main_subscription(source_url,panel_id=None):
  parsed=urlparse(source_url)
- panel=urlparse((STATE['settings'].get('panel_url') or '').strip())
+ panel=urlparse((get_panel(panel_id or PANEL_CTX.get()).get('panel_url') or '').strip())
  if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.hostname.lower()!=(panel.hostname or '').lower():
   raise ValueError('آدرس اشتراک اصلی با دامنه پنل متصل‌شده مطابقت ندارد.')
  if not parsed.path.startswith('/sub/'): raise ValueError('مسیر اشتراک اصلی معتبر نیست.')
@@ -559,18 +602,19 @@ def fetch_main_subscription(source_url):
 @app.get('/s/<token>')
 def independent_subscription(token):
  with db() as con:
-  owner=con.execute('SELECT username,source_url FROM subscriptions WHERE token=?',(token,)).fetchone()
+  owner=con.execute('SELECT panel_id,username,source_url FROM subscriptions WHERE token=?',(token,)).fetchone()
   if not owner: abort(404)
-  rows=con.execute('SELECT uri FROM subscription_configs WHERE username=? AND enabled=1 ORDER BY id',(owner['username'],)).fetchall()
+  rows=con.execute('SELECT uri FROM subscription_configs WHERE panel_id=? AND username=? AND enabled=1 ORDER BY id',(owner['panel_id'],owner['username'])).fetchall()
  manual=[x['uri'] for x in rows]
  source_url=owner['source_url']
+ panel_token=PANEL_CTX.set(owner['panel_id'])
  if not source_url:
   try:
-   detail=panel_api('GET','/api/user/by-username/'+quote(owner['username'],safe=''))
+   detail=panel_api('GET','/api/user/by-username/'+quote(owner['username'],safe=''),panel_id=owner['panel_id'])
    source_url=str((detail or {}).get('subscription_url') or '')
    if source_url and not source_url.startswith(('https://','http://')): source_url=STATE['settings'].get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
    if source_url:
-    with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE username=?',(source_url,owner['username']))
+    with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE panel_id=? AND username=?',(source_url,owner['panel_id'],owner['username']))
   except Exception as e: log('main subscription URL lookup failed: '+str(e)[:160])
  upstream=[]
  if source_url:
@@ -578,10 +622,10 @@ def independent_subscription(token):
   except Exception as e:
    log('main subscription sync failed: '+str(e)[:180])
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
- display_name=subscription_display_name(owner['username'])
+ display_name=subscription_display_name(owner['username'],owner['panel_id'])
  renamed=[]
  with db() as con:
-  overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE username=?',(owner['username'],)).fetchall()}
+  overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE panel_id=? AND username=?',(owner['panel_id'],owner['username'])).fetchall()}
  for index,uri in enumerate(upstream+manual):
   key=hashlib.sha256(uri.encode()).hexdigest()
   name=overrides.get(key) or (display_name if index==0 else f'Mashti {index}')
@@ -591,6 +635,7 @@ def independent_subscription(token):
  content='\n'.join(combined)
  data=base64.b64encode(content.encode()).decode()
  title=base64.b64encode(('مشتی '+owner['username']).encode()).decode()
+ PANEL_CTX.reset(panel_token)
  return Response(data,mimetype='text/plain',headers={'profile-title':'base64: '+title,'Cache-Control':'no-store','profile-update-interval':'6'})
 
 @app.route("/panel-users/new",methods=["GET","POST"])
