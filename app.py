@@ -462,16 +462,15 @@ def panel_user_configs(username):
   return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{str(e)[:250]}</p><a class="btn" href="/panel-users">بازگشت به کاربران</a></div>','خطا')
 
 def subscription_display_name(username):
- # Fetch authoritative quota and expiry from the main panel for each subscription request.
- base='MASHTI-'+str(username)
+ # First profile name includes live remaining quota and expiry information.
  try:
   u=panel_api('GET','/api/user/by-username/'+quote(str(username),safe=''))
   used=max(0,int(u.get('used_traffic') or 0))
   limit=max(0,int(u.get('data_limit') or 0))
-  volume=f'{max(0,limit-used)/1024**3:.2f}GB' if limit else '∞GB'
+  volume=f'{max(0,limit-used)/1024**3:.2f}GB' if limit else 'Unlimited'
   exp=u.get('expire')
   if not exp:
-   days='∞D'
+   days='Unlimited'
   else:
    if isinstance(exp,(int,float)):
     end=datetime.fromtimestamp(float(exp),timezone.utc)
@@ -482,13 +481,25 @@ def subscription_display_name(username):
     if end.tzinfo is None: end=end.replace(tzinfo=timezone.utc)
    seconds=(end-datetime.now(timezone.utc)).total_seconds()
    days=f'{max(0,int((seconds+86399)//86400))}D'
-  return f'{base} | {volume} | {days}'
+  return f'Mashti [{volume} | {days}]'
  except Exception as e:
   log('subscription label lookup failed: '+str(e)[:140])
-  return base
+  return 'Mashti'
 
 def apply_subscription_display_name(uri, display_name):
+ # VMess stores its display name inside a base64-encoded JSON payload.
  parts=urllib.parse.urlsplit(uri)
+ if parts.scheme.lower()=='vmess':
+  try:
+   raw=parts.netloc+parts.path
+   decoded=base64.b64decode(raw+'='*((4-len(raw)%4)%4)).decode('utf-8')
+   config=json.loads(decoded)
+   if isinstance(config,dict):
+    config['ps']=display_name
+    encoded=base64.b64encode(json.dumps(config,separators=(',',':'),ensure_ascii=False).encode()).decode()
+    return 'vmess://'+encoded
+  except Exception:
+   pass
  return urllib.parse.urlunsplit((parts.scheme,parts.netloc,parts.path,parts.query,urllib.parse.quote(display_name,safe='')))
 
 def fetch_main_subscription(source_url):
@@ -531,7 +542,11 @@ def independent_subscription(token):
    log('main subscription sync failed: '+str(e)[:180])
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
  display_name=subscription_display_name(owner['username'])
- combined=list(dict.fromkeys(apply_subscription_display_name(x,display_name) for x in upstream+manual))
+ renamed=[]
+ for index,uri in enumerate(upstream+manual):
+  name=display_name if index==0 else f'Mashti {index}'
+  renamed.append(apply_subscription_display_name(uri,name))
+ combined=list(dict.fromkeys(renamed))
  if not combined: return Response('No active configurations',404,mimetype='text/plain')
  content='\n'.join(combined)
  data=base64.b64encode(content.encode()).decode()
