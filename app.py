@@ -485,9 +485,18 @@ def independent_subscription(token):
   if not owner: abort(404)
   rows=con.execute('SELECT uri FROM subscription_configs WHERE username=? AND enabled=1 ORDER BY id',(owner['username'],)).fetchall()
  manual=[x['uri'] for x in rows]
+ source_url=owner['source_url']
+ if not source_url:
+  try:
+   detail=panel_api('GET','/api/user/by-username/'+quote(owner['username'],safe=''))
+   source_url=str((detail or {}).get('subscription_url') or '')
+   if source_url and not source_url.startswith(('https://','http://')): source_url=STATE['settings'].get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
+   if source_url:
+    with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE username=?',(source_url,owner['username']))
+  except Exception as e: log('main subscription URL lookup failed: '+str(e)[:160])
  upstream=[]
- if owner['source_url']:
-  try: upstream=fetch_main_subscription(owner['source_url'])
+ if source_url:
+  try: upstream=fetch_main_subscription(source_url)
   except Exception as e:
    log('main subscription sync failed: '+str(e)[:180])
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
