@@ -1,4 +1,4 @@
-import os,re,uuid,time,base64,secrets,asyncio,threading,json
+import os,re,uuid,time,base64,secrets,asyncio,threading,json,urllib.request,urllib.error,urllib.parse
 from datetime import datetime,timezone
 from functools import wraps
 from urllib.parse import urlparse,quote
@@ -9,7 +9,7 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 app=Flask(__name__); app.secret_key=secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
-STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":""},"nodes":{},"clients":{},"logs":[]}
+STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"","panel_user":"","panel_pass":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
 CORE="Sukot-Core"
 INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
 def log(s):
@@ -78,7 +78,7 @@ def worker():
     try:unsync(n,c);c["remote_off"]=True;log("غیرفعال‌سازی خودکار "+c["username"])
     except Exception as e:log("disable error "+str(e))
 BASE="""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}}</title><style>
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">PasarGuard Node Manager</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/nodes">نودها</a><a href="/clients">کاربران</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">PasarGuard Node Manager</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/nodes">نودها</a><a href="/clients">کاربران</a><a href="/panel-users">کاربران سوکوت</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
 def page(body,title="Sukot SubPanel"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
 def health():return jsonify(status="ok",storage="memory",core=CORE)
@@ -256,6 +256,94 @@ def logs():
  return page(f'<div class="card"><h3>گزارش‌ها</h3><table><tr><th>زمان</th><th>رویداد</th></tr>{rows}</table></div>',"گزارش")
 @app.errorhandler(404)
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
+
+# Direct HTTPS integration with the Sukot / PasarGuard panel.
+def panel_api(method, path, payload=None):
+ s=STATE["settings"]; base=(s.get("panel_url") or "").strip().rstrip("/")
+ if not base: raise ValueError("ابتدا آدرس پنل سوکوت را در بخش اتصال ثبت کن.")
+ if not s.get("panel_user") or not s.get("panel_pass"): raise ValueError("نام کاربری و رمز پنل سوکوت تنظیم نشده است.")
+ def send(m,u,data=None,headers=None):
+  req=urllib.request.Request(u,data=data,method=m,headers=headers or {})
+  try:
+   with urllib.request.urlopen(req,timeout=20) as resp:
+    raw=resp.read().decode(); return resp.status,(json.loads(raw) if raw.strip() else {})
+  except urllib.error.HTTPError as e:
+   raw=e.read().decode(errors="replace")
+   try: val=json.loads(raw)
+   except Exception: val={"detail":raw[:300]}
+   raise RuntimeError(f"API سوکوت ({e.code}): {val.get('detail',val)}")
+ token=STATE.get("_panel_token")
+ if not token or time.time()>STATE.get("_panel_token_exp",0):
+  form=urllib.parse.urlencode({"username":s["panel_user"],"password":s["panel_pass"]}).encode()
+  _,auth=send("POST",base+"/api/admin/token",form,{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"})
+  token=(auth or {}).get("access_token")
+  if not token: raise RuntimeError("پنل توکن ورود برنگرداند؛ نام کاربری و رمز را بررسی کن.")
+  STATE["_panel_token"]=token; STATE["_panel_token_exp"]=time.time()+int((auth or {}).get("expires_in",900))-30
+ data=json.dumps(payload).encode() if payload is not None else None
+ headers={"Accept":"application/json","Authorization":"Bearer "+token}
+ if data is not None: headers["Content-Type"]="application/json"
+ try: return send(method,base+path,data,headers)[1]
+ except RuntimeError as e:
+  if "401" not in str(e): raise
+  STATE.pop("_panel_token",None); STATE["_panel_token_exp"]=0
+  return panel_api(method,path,payload)
+
+def list_payload(obj,key):
+ if isinstance(obj,list): return obj
+ if isinstance(obj,dict): return obj.get(key) or obj.get("items") or []
+ return []
+
+@app.route("/connect",methods=["GET","POST"])
+@admin
+def connect_sukot():
+ if request.method=="POST":
+  s=STATE["settings"]
+  s["panel_url"]=request.form.get("panel_url","").strip().rstrip("/")
+  s["panel_user"]=request.form.get("panel_user","").strip()
+  if request.form.get("panel_pass"): s["panel_pass"]=request.form.get("panel_pass")
+  try:
+   me=panel_api("GET","/api/admin")
+   role=(me or {}).get("role") or {}
+   if not role.get("is_owner"): raise ValueError("این حساب مالک پنل نیست؛ برای مدیریت کامل، حساب Owner لازم است.")
+   flash("اتصال HTTPS به پنل سوکوت موفق شد؛ دسترسی Owner تأیید شد.")
+   log("Sukot panel connected")
+  except Exception as e: flash("اتصال ناموفق: "+str(e)[:220])
+  return redirect("/connect")
+ s=STATE["settings"]
+ return page(f"""<div class="card"><h3>اتصال امن به پنل اصلی Sukot</h3><p class="hint">اطلاعات فقط در حافظه RAM این SubPanel می‌ماند و در GitHub ذخیره نمی‌شود. آدرس داشبورد را وارد کن؛ مسیر /dashboard حذف می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app/dashboard/" required><label>نام کاربری Owner</label><input name="panel_user" value="{s.get('panel_user','')}" required><label>رمز Owner {("(ذخیره شده؛ برای حفظ رمز خالی بگذار)" if s.get('panel_pass') else "")}</label><input type="password" name="panel_pass" placeholder="رمز ورود پنل اصلی" {(" " if s.get('panel_pass') else "required")}><button>ذخیره و آزمایش اتصال</button></form></div>""","اتصال پنل سوکوت")
+
+@app.get("/panel-users")
+@admin
+def panel_users():
+ try:
+  data=panel_api("GET","/api/users")
+  users=list_payload(data,"users")
+  rows="".join(f'<tr><td>{u.get("username","")}</td><td>{u.get("status","")}</td><td>{fmt(u.get("used_traffic",0))}</td><td>{fmt(u.get("data_limit",0)) if u.get("data_limit") else "نامحدود"}</td><td class="break">{u.get("subscription_url","")}</td></tr>' for u in users)
+  return page(f'<div class="card"><div class="top"><h3>کاربران پنل اصلی سوکوت</h3><a class="btn" href="/panel-users/new">ساخت کاربر</a></div><table><tr><th>شناسه</th><th>وضعیت</th><th>مصرف</th><th>سقف</th><th>اشتراک</th></tr>{rows or "<tr><td colspan=5>کاربری پیدا نشد</td></tr>"}</table><p class="hint">فهرست مستقیم از API پنل اصلی دریافت شده است.</p></div>',"کاربران سوکوت")
+ except Exception as e:
+  return page(f'<div class="card"><h3>دریافت کاربران ممکن نشد</h3><p>{str(e)[:300]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>',"کاربران سوکوت")
+
+@app.route("/panel-users/new",methods=["GET","POST"])
+@admin
+def panel_user_new():
+ try:
+  templates=list_payload(panel_api("GET","/api/user_templates"),"user_templates")
+ except Exception as e:
+  return page(f'<div class="card">ابتدا اتصال Owner را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
+ if request.method=="POST":
+  try:
+   username=request.form.get("username","").strip()
+   if not re.fullmatch(r"[A-Za-z0-9_.-]{3,64}",username): raise ValueError("شناسه باید ۳ تا ۶۴ کاراکتر و شامل حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشد.")
+   tid=int(request.form.get("template_id") or 0)
+   result=panel_api("POST","/api/user/from_template",{"user_template_id":tid,"username":username,"note":request.form.get("note","")})
+   log("user created in Sukot panel: "+username)
+   sub=(result or {}).get("subscription_url","")
+   flash("کاربر در پنل اصلی سوکوت ساخته شد." + ((" لینک اشتراک: "+sub) if sub else ""))
+   return redirect("/panel-users")
+  except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
+ opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
+ return page(f'<div class="card"><h3>ساخت کاربر در Sukot-Core</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل سوکوت</button></form></div>',"ساخت کاربر")
+
 threading.Thread(target=worker,daemon=True).start()
 
 if __name__=="__main__":
