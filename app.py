@@ -3,6 +3,7 @@ from datetime import datetime,timezone
 from functools import wraps
 from urllib.parse import urlparse,quote
 from flask import Flask,request,session,redirect,url_for,render_template_string,flash,Response,abort,jsonify
+from contextlib import contextmanager
 import PasarGuardNodeBridge as Bridge
 from PasarGuardNodeBridge.common import service_pb2 as service
 
@@ -103,7 +104,7 @@ table{border-collapse:separate;border-spacing:0 6px}th{font-size:12px;color:#9fb
 </style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">مشتی</span></div><div class="muted small">مدیریت کاربران پنل اصلی مشتی</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال مشتی</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
 def page(body,title="مشتی"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
-def health():return jsonify(status="ok",storage="memory",core=CORE)
+def health():return jsonify(status="ok",storage="sqlite_subscriptions_ram_credentials",core=CORE)
 @app.route("/login",methods=["GET","POST"])
 def login():
  if request.method=="POST":
@@ -325,11 +326,19 @@ except OSError:
  DATA_DIR='/tmp/mushti-data'
  os.makedirs(DATA_DIR,exist_ok=True)
 DB_PATH=os.path.join(DATA_DIR,'mushti.sqlite3')
+@contextmanager
 def db():
  import sqlite3
  con=sqlite3.connect(DB_PATH,timeout=20)
  con.row_factory=sqlite3.Row
- return con
+ try:
+  yield con
+  con.commit()
+ except Exception:
+  con.rollback()
+  raise
+ finally:
+  con.close()
 def init_db():
  with db() as con:
   con.execute('CREATE TABLE IF NOT EXISTS subscriptions (username TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL)')
