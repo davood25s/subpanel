@@ -78,7 +78,7 @@ def worker():
     try:unsync(n,c);c["remote_off"]=True;log("غیرفعال‌سازی خودکار "+c["username"])
     except Exception as e:log("disable error "+str(e))
 BASE="""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}}</title><style>
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">PasarGuard Node Manager</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/nodes">نودها</a><a href="/clients">کاربران</a><a href="/panel-users">کاربران سوکوت</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">مدیریت کاربران پنل اصلی سوکوت</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
 def page(body,title="Sukot SubPanel"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
 def health():return jsonify(status="ok",storage="memory",core=CORE)
@@ -94,7 +94,7 @@ def logout():session.clear();return redirect("/login")
 @admin
 def home():
  cs=list(STATE["clients"].values())
- return page(f'<div class="grid"><div class="card">کل کاربران<div class="stat">{len(cs)}</div></div><div class="card">فعال<div class="stat">{sum(active(c) for c in cs)}</div></div><div class="card">Nodeها<div class="stat">{len(STATE["nodes"])}</div></div><div class="card">مصرف ثبت‌شده<div class="stat">{fmt(sum(c.get("used",0) for c in cs))}</div></div></div><div class="card"><h3>{CORE}</h3><p>۱۰ اینباند آماده مدیریت است. داده‌ها فقط در RAM نگهداری می‌شوند.</p><a class="btn" href="/nodes">افزودن Node</a> <a class="btn secondary" href="/clients/new">ساخت کاربر</a></div><div class="card hint">هشدار: پس از Restart اطلاعات پنل پاک می‌شود؛ کاربران قبلی ممکن است روی Node همچنان فعال بمانند و نیاز به پاک‌سازی دستی داشته باشند.</div>',"داشبورد")
+ return page(f'<div class="grid"><div class="card">کل کاربران<div class="stat">{len(cs)}</div></div><div class="card">فعال<div class="stat">{sum(active(c) for c in cs)}</div></div><div class="card">مصرف ثبت‌شده<div class="stat">{fmt(sum(c.get("used",0) for c in cs))}</div></div></div><div class="card"><h3>{CORE}</h3><p>۱۰ اینباند آماده مدیریت است. داده‌ها فقط در RAM نگهداری می‌شوند.</p><a class="btn" href="/panel-users">مدیریت کاربران</a> <a class="btn secondary" href="/panel-users/new">ساخت کاربر جدید</a></div><div class="card hint">هشدار: پس از Restart اطلاعات پنل پاک می‌شود؛ کاربران قبلی ممکن است روی Node همچنان فعال بمانند و نیاز به پاک‌سازی دستی داشته باشند.</div>',"داشبورد")
 @app.route("/settings",methods=["GET","POST"])
 @admin
 def settings():
@@ -108,6 +108,7 @@ def settings():
 @app.route("/nodes",methods=["GET","POST"])
 @admin
 def nodes():
+ return redirect("/panel-users")
  if request.method=="POST":
   try:
    addr=request.form["address"].strip();addr=addr if "://" in addr else "https://"+addr;p=urlparse(addr)
@@ -140,6 +141,7 @@ def inbound_html():
 @app.get("/clients")
 @admin
 def clients():
+ return redirect("/panel-users")
  rows=""
  for i,c in STATE["clients"].items():
   ex=datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d") if c.get("expires") else "بدون انقضا"
@@ -148,6 +150,7 @@ def clients():
 @app.route("/clients/new",methods=["GET","POST"])
 @admin
 def client_new():
+ return redirect("/panel-users/new")
  if request.method=="POST":
   try:
    u=request.form["username"].strip()
@@ -317,9 +320,9 @@ def panel_users():
 @admin
 def panel_user_new():
  try:
-  templates=list_payload(panel_api("GET","/api/user_templates"),"user_templates")
+  templates=list_payload(panel_api("GET","/api/user_templates/simple"),"templates")
  except Exception as e:
-  return page(f'<div class="card">ابتدا اتصال Owner را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
+  return page(f'<div class="card">ابتدا اتصال سوکوت را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
  if request.method=="POST":
   try:
    username=request.form.get("username","").strip()
