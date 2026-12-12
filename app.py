@@ -9,7 +9,7 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 app=Flask(__name__); app.secret_key=secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
-STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"","panel_user":"","panel_pass":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
+STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_user":"","panel_pass":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
 CORE="Sukot-Core"
 INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
 def log(s):
