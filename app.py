@@ -651,7 +651,9 @@ def panel_user_new():
  try:
   templates=list_payload(panel_api("GET","/api/user_templates/simple"),"templates")
  except Exception as e:
-  return page(f'<div class="card">ابتدا اتصال مشتی را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
+  templates=[]; template_error=str(e)[:220]
+ else:
+  template_error=""
  if request.method=="POST":
   try:
    username=request.form.get("username","").strip()
@@ -664,7 +666,7 @@ def panel_user_new():
    return redirect("/panel-users/"+quote(str((result or {}).get("username") or username),safe="")+"?panel_id="+PANEL_CTX.get())
   except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
  opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
- return page(f'<div class="card"><h3>ساخت کاربر در مشتی - {html.escape(get_panel(PANEL_CTX.get())["name"])}</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="get"><label>انتخاب پنل</label><select name="panel_id" onchange="this.form.submit()">{''.join(f"<option value=\"{p['id']}\" {'selected' if p['id']==PANEL_CTX.get() else ''}>{html.escape(p['name'])}</option>" for p in all_panels())}</select><noscript><button>انتخاب</button></noscript></form><form method="post"><input type="hidden" name="panel_id" value="{PANEL_CTX.get()}"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
+ return page(f'<div class="card"><h3>ساخت کاربر در مشتی - {html.escape(get_panel(PANEL_CTX.get())["name"])}</h3><p class="hint">ابتدا پنل را انتخاب کن؛ فهرست Templateها از همان پنل خوانده می‌شود.</p>{f'<p class="hint">{html.escape(template_error)}</p>' if template_error else ''}<form method="get"><label>انتخاب پنل</label><select name="panel_id" onchange="this.form.submit()">{''.join(f"<option value=\"{p['id']}\" {'selected' if p['id']==PANEL_CTX.get() else ''}>{html.escape(p['name'])}</option>" for p in all_panels())}</select><noscript><button>انتخاب</button></noscript></form><form method="post"><input type="hidden" name="panel_id" value="{PANEL_CTX.get()}"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
 
 threading.Thread(target=worker,daemon=True).start()
 
