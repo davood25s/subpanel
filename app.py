@@ -1,352 +1,220 @@
-import os, secrets, base64, uuid, time, threading
-from datetime import datetime, timezone
+import os,re,uuid,time,base64,secrets,asyncio,threading,json
+from datetime import datetime,timezone
 from functools import wraps
-from urllib.parse import urljoin
-from flask import Flask, request, session, redirect, url_for, render_template_string, flash, Response, abort, jsonify
-import requests
+from urllib.parse import urlparse,quote
+from flask import Flask,request,session,redirect,url_for,render_template_string,flash,Response,abort,jsonify
+import PasarGuardNodeBridge as Bridge
+from PasarGuardNodeBridge.common import service_pb2 as service
 
-# SubPanel single-file / ephemeral in-memory edition.
-# No SQL, no environment variables required. All data is lost on process restart/redeploy.
-app = Flask(__name__)
-app.secret_key = secrets.token_hex(32)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                  SESSION_COOKIE_SECURE=os.environ.get("RAILWAY_PUBLIC_DOMAIN") is not None,
-                  MAX_CONTENT_LENGTH=2*1024*1024)
+app=Flask(__name__); app.secret_key=secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
-STATE={
- "admin_user":"admin","admin_pass":"admin",
- "settings":{"site_name":"SubPanel","public_base_url":"","subscription_note":"اشتراک شما"},
- "panels":{},"clients":{},"configs":{},
- "logs":[]
-}
-SESSIONS={}
-
-def log(msg):
-    STATE["logs"].insert(0, {"at":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"msg":str(msg)[:250]})
-    del STATE["logs"][100:]
-
-def admin_required(fn):
-    @wraps(fn)
-    def w(*a,**kw):
-        if not session.get("admin"): return redirect(url_for("login"))
-        return fn(*a,**kw)
-    return w
-
-def esc(v):
-    # All user strings are rendered through Jinja autoescaping unless explicitly marked safe.
-    return v
-
-def fmt(n):
-    n=max(0,int(n or 0))
-    for u in ("B","KB","MB","GB","TB"):
-        if n<1024 or u=="TB": return f"{n:.1f} {u}"
-        n/=1024
-
-def parse_exp(s):
-    if not s:return None
-    return datetime.strptime(s,"%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp()
-
-def active(c):
-    return c["enabled"] and (not c["expires"] or c["expires"]>time.time()) and (not c["quota"] or c["used"]<c["quota"])
-
-def panel_request(panel, method, path, **kwargs):
-    base=panel["url"].rstrip("/")+"/"
-    s=requests.Session()
-    s.verify=panel["verify_tls"]
-    s.headers["Accept"]="application/json"
-    if panel["kind"]=="3x-ui":
-        if panel.get("token"):
-            s.headers["Authorization"]="Bearer "+panel["token"]
-        else:
-            r=s.post(urljoin(base,"login"),json={"username":panel["username"],"password":panel["password"]},timeout=18)
-            r.raise_for_status()
-            data=r.json()
-            if data.get("success") is False: raise RuntimeError(data.get("msg","3x-ui login failed"))
-            s.cookies.update(r.cookies)
-    elif panel["kind"]=="PasarGuard":
-        tok=panel.get("token")
-        if not tok and (not panel.get("access_token") or panel.get("token_expires",0)<time.time()+30):
-            r=s.post(urljoin(base,"api/admin/token"),
-                data={"username":panel["username"],"password":panel["password"],"grant_type":"password"},
-                headers={"Content-Type":"application/x-www-form-urlencoded"},timeout=18)
-            r.raise_for_status()
-            data=r.json()
-            tok=data.get("access_token")
-            if not tok: raise RuntimeError("PasarGuard did not return access_token.")
-            panel["access_token"]=tok
-            panel["token_expires"]=time.time()+int(data.get("expires_in",3600))
-        elif not tok:
-            tok=panel.get("access_token")
-        s.headers["Authorization"]="Bearer "+tok
-    r=s.request(method,urljoin(base,path.lstrip("/")),timeout=25,**kwargs)
-    r.raise_for_status()
-    if not r.content:return {}
-    try:return r.json()
-    except ValueError:return {"raw":r.text[:1000]}
-
-def pasarguard_user(panel, username):
-    return panel_request(panel,"GET","/api/user/"+requests.utils.quote(username,safe=""))
-
-def pasarguard_create_user(panel, payload):
-    if not payload.get("group_ids"):
-        raise RuntimeError("برای ساخت کاربر در PasarGuard حداقل یک شناسه گروه لازم است.")
-    return panel_request(panel,"POST","/api/user",json=payload)
-
-def pasarguard_update_user(panel, user_id, payload):
-    return panel_request(panel,"PUT",f"/api/user/by-id/{int(user_id)}",json=payload)
-
-def pasarguard_delete_user(panel, user_id):
-    return panel_request(panel,"DELETE",f"/api/user/by-id/{int(user_id)}")
-
-def panel_test(p):
-    if p["kind"]=="3x-ui":
-        d=panel_request(p,"GET","/panel/api/inbounds/list")
-        if d.get("success") is False: raise RuntimeError(d.get("msg","API error"))
-        return f"اتصال موفق؛ {len(d.get('obj') or [])} ورودی پیدا شد."
-    d=panel_request(p,"GET","/api/admin")
-    return "اتصال موفق به API پاسارگارد؛ حساب مدیر شناسایی شد."
-
-def panel_info():
-    return [{"id":k,"name":v["name"],"kind":v["kind"],"url":v["url"]} for k,v in STATE["panels"].items()]
-
-BASE=r"""
-<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{{title}}</title><style>
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');
-:root{--bg:#0a1020;--card:#121b30;--line:#293956;--muted:#9aa9c2;--txt:#eef3ff;--green:#45d6a3;--blue:#6989ff}
-*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 80% 0,#1b2c50 0,transparent 44%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}
-a{color:#adc4ff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-bottom:22px}.brand{font-size:23px;font-weight:800}.muted{color:var(--muted)}.small{font-size:12px}.nav,.actions{display:flex;gap:8px;flex-wrap:wrap}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:13px}.card{background:linear-gradient(145deg,#15213a,#10182a);border:1px solid var(--line);border-radius:17px;padding:18px;margin-bottom:14px;box-shadow:0 12px 35px #0002}.stat{font-size:27px;font-weight:800;margin-top:5px}
-.btn,button{display:inline-block;border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}.ok{background:#176d55}
-input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#bfcaDC}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:11px;border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle}th{color:#a6b8d7}.formgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(205px,1fr));gap:9px}.flash{background:#193d37;border:1px solid #276b5c;padding:10px 13px;border-radius:10px;margin:10px 0}.pill{padding:3px 9px;border-radius:30px;background:#1c403a;color:#78e6bd;font-size:12px}.login{max-width:430px;margin:9vh auto}.break{overflow-wrap:anywhere;direction:ltr;text-align:left}.metric{font-size:12px;color:var(--muted)}@media(max-width:650px){.wrap{padding:13px}.top{align-items:flex-start;flex-direction:column}table{display:block;overflow:auto}}
-</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site_name}} <span class="muted small">EPHEMERAL</span></div><div class="muted small">مدیریت متمرکز اشتراک‌ها</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panels">پنل‌ها</a><a href="/clients">کاربران</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش‌ها</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{content|safe}}</div></body></html>
-"""
-def page(content,title="SubPanel"):
-    return render_template_string(BASE,content=content,title=title,site_name=STATE["settings"]["site_name"])
-
+STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":""},"nodes":{},"clients":{},"logs":[]}
+CORE="Sukot-Core"
+INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
+def log(s):
+ with LOCK: STATE["logs"].insert(0,{"at":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"msg":str(s)[:240]}); del STATE["logs"][100:]
+def admin(f):
+ @wraps(f)
+ def w(*a,**k):
+  if not session.get("admin"): return redirect("/login")
+  return f(*a,**k)
+ return w
+def run(c): return asyncio.run(c)
+def api(n):
+ p=urlparse(n["address"] if "://" in n["address"] else "https://"+n["address"])
+ return Bridge.create_node(connection=Bridge.NodeType.rest,address=p.hostname,port=n["port"] or p.port or 2096,api_port=n["api_port"] or 2097,api_key=n["key"],name=n["name"],default_timeout=15)
+def info(n):
+ async def x(): return await api(n).info()
+ return run(x())
+def remote_user(c):
+ return Bridge.create_user(email=c["username"],proxies=Bridge.create_proxy(vmess_id=c["vmess"],vless_id=c["vless"],vless_flow=c.get("flow",""),trojan_password=c["trojan"]),inbounds=c["inbounds"])
+def sync(n,c):
+ async def x(): return await api(n).sync_users([remote_user(c)],timeout=20)
+ return run(x())
+def unsync(n,c):
+ async def x(): return await api(n).sync_users([remote_user({**c,"inbounds":[]})],timeout=20)
+ return run(x())
+def usage(n,email):
+ async def x(): return await api(n).get_stats(stat_type=service.StatType.UserStat,name=email,reset=False,timeout=15)
+ return run(x())
+def value_of(obj):
+ for o in (getattr(obj,"stats",None) or [obj]):
+  for k in ("value","total","usage"):
+   v=getattr(o,k,None)
+   if v is not None:
+    try:return int(v)
+    except:pass
+  d=getattr(o,"download",None); u=getattr(o,"upload",None)
+  if d is not None or u is not None:return int(d or 0)+int(u or 0)
+ return None
+def fmt(v):
+ v=max(0,int(v or 0))
+ for u in ("B","KB","MB","GB","TB"):
+  if v<1024 or u=="TB":return f"{v:.1f} {u}"
+  v/=1024
+def expiry(s): return datetime.strptime(s,"%Y-%m-%d").replace(tzinfo=timezone.utc).timestamp() if s else None
+def active(c): return c.get("enabled",True) and (not c.get("expires") or c["expires"]>time.time()) and (not c.get("quota") or c.get("used",0)<c["quota"])
+def update_usage(c):
+ n=STATE["nodes"].get(c.get("node"))
+ if n:
+  v=value_of(usage(n,c["username"]))
+  if v is not None:c["used"]=max(0,v)
+def worker():
+ while True:
+  time.sleep(45)
+  for c in list(STATE["clients"].values()):
+   n=STATE["nodes"].get(c.get("node"))
+   if n and not c.get("remote_off") and not active(c):
+    try:unsync(n,c);c["remote_off"]=True;log("غیرفعال‌سازی خودکار "+c["username"])
+    except Exception as e:log("disable error "+str(e))
+BASE="""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}}</title><style>
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">PasarGuard Node Manager</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/nodes">نودها</a><a href="/clients">کاربران</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
+def page(body,title="Sukot SubPanel"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
-def health():return jsonify(status="ok",storage="memory",persistent=False)
-
+def health():return jsonify(status="ok",storage="memory",core=CORE)
 @app.route("/login",methods=["GET","POST"])
 def login():
-    if request.method=="POST":
-        u=request.form.get("username","");p=request.form.get("password","")
-        if secrets.compare_digest(u,STATE["admin_user"]) and secrets.compare_digest(p,STATE["admin_pass"]):
-            session.clear();session["admin"]=True;log("ورود مدیر");return redirect("/")
-        flash("نام کاربری یا رمز عبور اشتباه است.")
-    return page("""<div class="card login"><h2>ورود مدیر</h2><form method="post"><label>نام کاربری</label><input name="username" required autocomplete="username"><label>رمز عبور</label><input name="password" type="password" required autocomplete="current-password"><button>ورود</button></form><p class="muted small">ورود اولیه: admin / admin</p></div>""","ورود")
-
+ if request.method=="POST":
+  if secrets.compare_digest(request.form.get("username",""),STATE["admin_user"]) and secrets.compare_digest(request.form.get("password",""),STATE["admin_pass"]):session.clear();session["admin"]=1;log("admin login");return redirect("/")
+  flash("نام کاربری یا رمز اشتباه است.")
+ return page('<div class="card login"><h2>ورود مدیر</h2><form method="post"><label>نام کاربری</label><input name="username" required><label>رمز عبور</label><input name="password" type="password" required><button>ورود</button></form><p class="hint">ورود اولیه admin / admin</p></div>',"ورود")
 @app.get("/logout")
 def logout():session.clear();return redirect("/login")
-
 @app.get("/")
-@admin_required
+@admin
 def home():
-    cs=list(STATE["clients"].values())
-    content=f"""<div class="grid">
-    <div class="card"><div class="muted">کل کاربران</div><div class="stat">{len(cs)}</div></div>
-    <div class="card"><div class="muted">اشتراک فعال</div><div class="stat">{sum(active(c) for c in cs)}</div></div>
-    <div class="card"><div class="muted">پنل مادر</div><div class="stat">{len(STATE['panels'])}</div></div>
-    <div class="card"><div class="muted">کانفیگ‌ها</div><div class="stat">{sum(len(c['configs']) for c in cs)}</div></div>
-    <div class="card"><div class="muted">مصرف ثبت‌شده</div><div class="stat">{fmt(sum(c['used'] for c in cs))}</div></div></div>
-    <div class="card"><h3>شروع سریع</h3><p class="muted">پنل مادر را اضافه و اتصال را تست کن؛ سپس کاربر بساز و کانفیگ اختصاصی به اشتراکش بده.</p><div class="actions"><a class="btn" href="/panels">افزودن پنل</a><a class="btn secondary" href="/clients/new">ساخت کاربر</a></div></div>
-    <div class="card"><b>توجه درباره ذخیره‌سازی</b><p class="muted">این نسخه عمداً فقط RAM استفاده می‌کند. با Restart، Deploy مجدد یا خاموش‌شدن پردازه، پنل‌ها، کاربران، تنظیمات و رمز مدیر به پیش‌فرض برمی‌گردند. برای تست و استفاده شخصی مناسب است؛ برای سرویس عمومی توصیه نمی‌شود.</p></div>"""
-    return page(content,"داشبورد")
-
+ cs=list(STATE["clients"].values())
+ return page(f'<div class="grid"><div class="card">کل کاربران<div class="stat">{len(cs)}</div></div><div class="card">فعال<div class="stat">{sum(active(c) for c in cs)}</div></div><div class="card">Nodeها<div class="stat">{len(STATE["nodes"])}</div></div><div class="card">مصرف ثبت‌شده<div class="stat">{fmt(sum(c.get("used",0) for c in cs))}</div></div></div><div class="card"><h3>{CORE}</h3><p>۱۰ اینباند آماده مدیریت است. داده‌ها فقط در RAM نگهداری می‌شوند.</p><a class="btn" href="/nodes">افزودن Node</a> <a class="btn secondary" href="/clients/new">ساخت کاربر</a></div><div class="card hint">هشدار: پس از Restart اطلاعات پنل پاک می‌شود؛ کاربران قبلی ممکن است روی Node همچنان فعال بمانند و نیاز به پاک‌سازی دستی داشته باشند.</div>',"داشبورد")
 @app.route("/settings",methods=["GET","POST"])
-@admin_required
+@admin
 def settings():
-    if request.method=="POST":
-        action=request.form.get("action")
-        if action=="site":
-            STATE["settings"]["site_name"]=request.form.get("site_name","SubPanel").strip()[:60] or "SubPanel"
-            STATE["settings"]["public_base_url"]=request.form.get("public_base_url","").strip().rstrip("/")
-            STATE["settings"]["subscription_note"]=request.form.get("subscription_note","")[:200]
-            flash("تنظیمات سایت ذخیره شد.")
-        elif action=="admin":
-            old=request.form.get("old_password","")
-            if not secrets.compare_digest(old,STATE["admin_pass"]):flash("رمز فعلی اشتباه است.")
-            elif len(request.form.get("new_password",""))<8:flash("رمز جدید باید حداقل ۸ کاراکتر باشد.")
-            else:
-                STATE["admin_user"]=request.form.get("admin_user","admin").strip() or "admin"
-                STATE["admin_pass"]=request.form["new_password"];flash("اطلاعات ورود تغییر کرد؛ بعد از ریستارت به admin/admin برمی‌گردد.")
-        return redirect("/settings")
-    s=STATE["settings"]
-    return page(f"""<div class="card"><h3>تنظیمات عمومی</h3><form method="post"><input type="hidden" name="action" value="site"><label>نام سایت</label><input name="site_name" value="{s['site_name']}"><label>آدرس عمومی Railway (اختیاری)</label><input name="public_base_url" value="{s['public_base_url']}" placeholder="https://your-app.up.railway.app"><label>متن توضیح اشتراک</label><input name="subscription_note" value="{s['subscription_note']}"><button>ذخیره تنظیمات</button></form></div>
-    <div class="card"><h3>تغییر رمز مدیر</h3><form method="post"><input type="hidden" name="action" value="admin"><label>نام کاربری جدید</label><input name="admin_user" value="{STATE['admin_user']}"><label>رمز فعلی</label><input name="old_password" type="password" required><label>رمز جدید (حداقل ۸ کاراکتر)</label><input name="new_password" type="password" minlength="8" required><button>تغییر اطلاعات ورود</button></form></div>
-    <div class="card"><h3>وضعیت ذخیره‌سازی</h3><p class="muted">حافظه موقت RAM — بدون SQL، بدون فایل دیتابیس، بدون نیاز به Variables.</p></div>""","تنظیمات")
-
-@app.route("/panels",methods=["GET","POST"])
-@admin_required
-def panels():
-    if request.method=="POST":
-        try:
-            kind=request.form["kind"]
-            url=request.form["url"].strip().rstrip("/")
-            if kind not in ("3x-ui","PasarGuard"):raise ValueError("نوع پنل نامعتبر است.")
-            if not url.startswith(("https://","http://")):raise ValueError("آدرس باید با http:// یا https:// شروع شود.")
-            pid=uuid.uuid4().hex[:10]
-            STATE["panels"][pid]={"id":pid,"name":request.form.get("name","پنل").strip(),"kind":kind,"url":url,
-             "username":request.form.get("username",""),"password":request.form.get("password",""),
-             "token":request.form.get("token",""),"verify_tls":request.form.get("verify_tls")=="on",
-             "group_ids":[int(x.strip()) for x in request.form.get("group_ids","").split(",") if x.strip().isdigit()]}
-            log("افزودن پنل "+STATE["panels"][pid]["name"]);flash("پنل در حافظه ثبت شد.")
-        except Exception as e:flash("خطا: "+str(e))
-        return redirect("/panels")
-    rows=""
-    for pid,p in STATE["panels"].items():
-        rows+=f"""<tr><td>{p['name']}</td><td>{p['kind']}</td><td class="break">{p['url']}</td><td><form method="post" action="/panels/{pid}/test"><button class="secondary">تست اتصال</button></form></td><td><a href="/panels/{pid}/edit">ویرایش</a> <form style="display:inline" method="post" action="/panels/{pid}/delete" onsubmit="return confirm('حذف شود؟')"><button class="danger">حذف</button></form></td></tr>"""
-    return page(f"""<div class="card"><h3>افزودن پنل مادر</h3><form method="post"><div class="formgrid"><div><label>نام نمایشی</label><input name="name" required placeholder="سرور آلمان"></div><div><label>نوع پنل</label><select name="kind"><option>3x-ui</option><option>PasarGuard</option></select></div><div><label>آدرس پایه پنل</label><input name="url" required placeholder="https://panel.example.com"></div><div><label>نام کاربری API</label><input name="username"></div><div><label>رمز عبور API</label><input name="password" type="password"></div><div><label>توکن API (اختیاری)</label><input name="token" type="password"></div><div><label>شناسه گروه‌های PasarGuard (با کاما)</label><input name="group_ids" placeholder="1,2"></div></div><label><input type="checkbox" name="verify_tls" checked> بررسی گواهی TLS</label><br><button>ثبت پنل</button></form><p class="muted small">اطلاعات اتصال فقط تا زمان Restart در RAM می‌ماند.</p></div><div class="card"><h3>پنل‌های ثبت‌شده</h3><table><tr><th>نام</th><th>نوع</th><th>آدرس</th><th>تست</th><th>مدیریت</th></tr>{rows or '<tr><td colspan="5">پنلی ثبت نشده است.</td></tr>'}</table></div>""","پنل‌ها")
-
-@app.post("/panels/<pid>/test")
-@admin_required
-def panel_test_route(pid):
-    p=STATE["panels"].get(pid)
-    if not p:abort(404)
-    try:flash(panel_test(p))
-    except Exception as e:flash("تست اتصال ناموفق: "+str(e)[:250])
-    return redirect("/panels")
-
-@app.route("/panels/<pid>/edit",methods=["GET","POST"])
-@admin_required
-def panel_edit(pid):
-    p=STATE["panels"].get(pid)
-    if not p:abort(404)
-    if request.method=="POST":
-        for k in ("name","url","username","password","token"):p[k]=request.form.get(k,p.get(k,""))
-        p["kind"]=request.form.get("kind",p["kind"]);p["verify_tls"]=request.form.get("verify_tls")=="on"
-        p["group_ids"]=[int(x.strip()) for x in request.form.get("group_ids","").split(",") if x.strip().isdigit()]
-        p.pop("access_token",None);p.pop("token_expires",None)
-        flash("پنل ویرایش شد.");return redirect("/panels")
-    return page(f"""<div class="card"><h3>ویرایش پنل</h3><form method="post"><label>نام</label><input name="name" value="{p['name']}"><label>نوع</label><select name="kind"><option {'selected' if p['kind']=='3x-ui' else ''}>3x-ui</option><option {'selected' if p['kind']=='PasarGuard' else ''}>PasarGuard</option></select><label>آدرس</label><input name="url" value="{p['url']}"><label>نام کاربری</label><input name="username" value="{p['username']}"><label>رمز</label><input name="password" value="{p['password']}"><label>توکن</label><input name="token" value="{p['token']}"><label>شناسه گروه‌های PasarGuard (با کاما)</label><input name="group_ids" value="{','.join(map(str,p.get('group_ids',[])))}"><label><input type="checkbox" name="verify_tls" {'checked' if p['verify_tls'] else ''}> بررسی TLS</label><button>ذخیره</button></form></div>""","ویرایش پنل")
-
-@app.post("/panels/<pid>/delete")
-@admin_required
-def panel_delete(pid):
-    STATE["panels"].pop(pid,None);log("حذف پنل");flash("پنل حذف شد.");return redirect("/panels")
-
-@app.route("/clients")
-@admin_required
+ if request.method=="POST":
+  if request.form.get("action")=="site":STATE["settings"].update(site_name=request.form.get("site_name","Sukot").strip(),public_base_url=request.form.get("base","").strip().rstrip("/"));flash("ذخیره شد.")
+  elif secrets.compare_digest(request.form.get("old",""),STATE["admin_pass"]) and len(request.form.get("new",""))>=8:STATE["admin_user"]=request.form.get("user","admin");STATE["admin_pass"]=request.form["new"];flash("رمز عوض شد.")
+  else:flash("رمز فعلی اشتباه است یا رمز جدید کوتاه است.")
+  return redirect("/settings")
+ s=STATE["settings"]
+ return page(f'<div class="card"><h3>تنظیمات</h3><form method="post"><input type="hidden" name="action" value="site"><label>عنوان</label><input name="site_name" value="{s["site_name"]}"><label>دامنه عمومی اشتراک</label><input name="base" value="{s["public_base_url"]}" placeholder="https://app.up.railway.app"><button>ذخیره</button></form></div><div class="card"><h3>تغییر رمز مدیر</h3><form method="post"><label>نام کاربری</label><input name="user" value="{STATE["admin_user"]}"><label>رمز فعلی</label><input name="old" type="password"><label>رمز جدید (۸ کاراکتر)</label><input name="new" type="password"><button>تغییر</button></form></div>',"تنظیمات")
+@app.route("/nodes",methods=["GET","POST"])
+@admin
+def nodes():
+ if request.method=="POST":
+  try:
+   addr=request.form["address"].strip();addr=addr if "://" in addr else "https://"+addr;p=urlparse(addr);n={"name":request.form.get("name","Sukot Node"),"address":addr.rstrip("/"),"port":int(request.form.get("port") or p.port or 2096),"api_port":int(request.form.get("api_port") or 2097),"key":request.form["key"].strip()}
+   inf=info(n);nid=uuid.uuid4().hex[:10];STATE["nodes"][nid]=n;log("node added "+n["name"]);flash("اتصال موفق؛ Node ثبت شد.")
+  except Exception as e:flash("اتصال ناموفق: "+str(e)[:220])
+  return redirect("/nodes")
+ rows="".join(f'<tr><td>{n["name"]}</td><td class="break">{n["address"]}</td><td>{n["port"]} / {n["api_port"]}</td><td><form method="post" action="/nodes/{i}/test"><button class="secondary">تست</button></form></td><td><form method="post" action="/nodes/{i}/delete"><button class="danger">حذف</button></form></td></tr>' for i,n in STATE["nodes"].items())
+ return page(f'<div class="card"><h3>اتصال Node</h3><form method="post"><div class="formgrid"><div><label>نام</label><input name="name" value="Sukot Node"></div><div><label>آدرس Node</label><input name="address" placeholder="https://node.example.com" required></div><div><label>پورت سرویس REST</label><input name="port" type="number" value="2096"></div><div><label>پورت API مدیریتی</label><input name="api_port" type="number" value="2097"></div><div><label>API Key</label><input name="key" type="password" required></div></div><p class="hint">پورت REST پیش‌فرض 2096 و API مدیریتی 2097 است؛ اگر تنظیم Node متفاوت است، مقدار واقعی را بگذار. TLS certificate باید معتبر باشد.</p><button>تست و ثبت Node</button></form></div><div class="card"><h3>Nodeهای ثبت‌شده</h3><table><tr><th>نام</th><th>آدرس</th><th>پورت سرویس/API</th><th>تست</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>Node ثبت نشده</td></tr>"}</table></div>',"نودها")
+@app.post("/nodes/<nid>/test")
+@admin
+def node_test(nid):
+ try:info(STATE["nodes"][nid]);flash("ارتباط Node برقرار است.")
+ except Exception as e:flash("خطا: "+str(e)[:200])
+ return redirect("/nodes")
+@app.post("/nodes/<nid>/delete")
+@admin
+def node_delete(nid):
+ if any(c.get("node")==nid for c in STATE["clients"].values()):flash("ابتدا کاربران این Node را حذف کن.")
+ else:STATE["nodes"].pop(nid,None);flash("Node حذف شد.")
+ return redirect("/nodes")
+def inbound_html():
+ return "".join(f'<div class="inbound"><label><input type="checkbox" name="inbounds" value="{t}"> <b>{t}</b></label><span class="hint">{p.upper()} · :{port} · {CORE}</span></div>' for t,p,port in INBOUNDS)
+@app.get("/clients")
+@admin
 def clients():
-    rows=""
-    for cid,c in STATE["clients"].items():
-        exp=datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d") if c["expires"] else "بدون انقضا"
-        rows+=f"""<tr><td>{c['username']}</td><td>{c['name']}</td><td>{'<span class="pill">فعال</span>' if active(c) else 'غیرفعال/منقضی'}</td><td>{fmt(c['used'])}</td><td>{fmt(max(0,c['quota']-c['used'])) if c['quota'] else 'نامحدود'}</td><td>{exp}</td><td><a href="/clients/{cid}">مدیریت</a></td></tr>"""
-    return page(f"""<div class="card"><div class="top"><h3>کاربران</h3><a class="btn" href="/clients/new">ساخت کاربر</a></div><table><tr><th>شناسه</th><th>نام</th><th>وضعیت</th><th>مصرف</th><th>باقی‌مانده</th><th>انقضا</th><th></th></tr>{rows or '<tr><td colspan="7">کاربری وجود ندارد.</td></tr>'}</table></div>""","کاربران")
-
+ rows=""
+ for i,c in STATE["clients"].items():
+  ex=datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d") if c.get("expires") else "بدون انقضا"
+  rows+=f'<tr><td>{c["username"]}</td><td>{c["name"]}</td><td>{"فعال" if active(c) else "غیرفعال"}</td><td>{fmt(c["used"])}</td><td>{fmt(c["quota"]-c["used"]) if c["quota"] else "نامحدود"}</td><td>{ex}</td><td><a href="/clients/{i}">مدیریت</a></td></tr>'
+ return page(f'<div class="card"><div class="top"><h3>کاربران</h3><a class="btn" href="/clients/new">ساخت کاربر</a></div><table><tr><th>شناسه</th><th>نام</th><th>وضعیت</th><th>مصرف</th><th>باقی‌مانده</th><th>انقضا</th><th></th></tr>{rows or "<tr><td colspan=7>خالی</td></tr>"}</table></div>',"کاربران")
 @app.route("/clients/new",methods=["GET","POST"])
-@admin_required
+@admin
 def client_new():
-    if request.method=="POST":
-        u=request.form.get("username","").strip()
-        if not u or any(c["username"]==u for c in STATE["clients"].values()):flash("شناسه خالی یا تکراری است.")
-        else:
-            cid=uuid.uuid4().hex[:12]
-            quota=max(0,int(float(request.form.get("quota_gb") or 0)*1024**3))
-            expires=parse_exp(request.form.get("expires",""))
-            panel_id=request.form.get("panel_id","")
-            remote={}
-            if panel_id:
-                panel=STATE["panels"].get(panel_id)
-                if not panel or panel["kind"]!="PasarGuard":raise ValueError("در این مرحله ساخت API فقط برای PasarGuard فعال است.")
-                payload={"username":u,"status":"active","proxy_settings":{},"group_ids":panel.get("group_ids",[]),
-                    "data_limit":quota,"data_limit_reset_strategy":"no_reset",
-                    "expire":int(expires) if expires else 0,"note":request.form.get("note","")}
-                remote=pasarguard_create_user(panel,payload)
-            STATE["clients"][cid]={"id":cid,"username":u,"name":request.form.get("name",""),"token":secrets.token_urlsafe(36),
-              "enabled":True,"quota":quota,"used":int(remote.get("used_traffic",0) or 0),"expires":expires,
-              "note":request.form.get("note",""),"configs":[],"panel_id":panel_id or None,
-              "remote_id":remote.get("id"),"remote_subscription_url":remote.get("subscription_url","")}
-            log("ساخت کاربر "+u);flash("کاربر ساخته شد"+(" و در PasarGuard ثبت شد." if panel_id else " (محلی)."));return redirect(f"/clients/{cid}")
-    panel_options=''.join(f'<option value="{pid}">{p["name"]} — {p["kind"]}</option>' for pid,p in STATE["panels"].items())
-    return page(f"""<div class="card"><h3>ساخت کاربر</h3><form method="post"><div class="formgrid"><div><label>شناسه یکتا</label><input name="username" required></div><div><label>نام نمایشی</label><input name="name"></div><div><label>حجم کل GB (صفر=نامحدود)</label><input type="number" min="0" step=".1" name="quota_gb" value="0"></div><div><label>تاریخ انقضا</label><input type="date" name="expires"></div><div><label>پنل مادر PasarGuard</label><select name="panel_id"><option value="">فقط محلی</option>{panel_options}</select></div></div><label>یادداشت</label><textarea name="note"></textarea><button>ایجاد اشتراک</button></form></div>""","کاربر جدید")
-
+ if request.method=="POST":
+  try:
+   u=request.form["username"].strip()
+   if not re.fullmatch(r"[A-Za-z0-9_.-]{3,64}",u) or any(c["username"]==u for c in STATE["clients"].values()):raise ValueError("شناسه نامعتبر یا تکراری است.")
+   nid=request.form["node"];n=STATE["nodes"].get(nid)
+   if not n:raise ValueError("Node را انتخاب کن.")
+   ins=request.form.getlist("inbounds");known={x[0]:x for x in INBOUNDS}
+   if not ins or any(x not in known for x in ins):raise ValueError("اینباند انتخاب نشده.")
+   protos={known[x][1] for x in ins}
+   if len(protos)!=1:raise ValueError("در هر کاربر فقط یک پروتکل انتخاب کن.")
+   c={"id":uuid.uuid4().hex[:12],"username":u,"name":request.form.get("name",""),"token":secrets.token_urlsafe(36),"node":nid,"inbounds":ins,"protocol":next(iter(protos)),"vless":str(uuid.uuid4()),"vmess":str(uuid.uuid4()),"trojan":secrets.token_urlsafe(24),"flow":request.form.get("flow",""),"quota":int(float(request.form.get("quota") or 0)*1024**3),"used":0,"expires":expiry(request.form.get("expires","")),"enabled":True,"remote_off":False,"note":request.form.get("note",""),"connection":{}}
+   sync(n,c);STATE["clients"][c["id"]]=c;log("user synced "+u);flash("کاربر با موفقیت روی Node Sync شد.")
+   return redirect("/clients/"+c["id"])
+  except Exception as e:flash("خطا: "+str(e)[:230])
+ opts="".join(f'<option value="{i}">{n["name"]} — {n["address"]}</option>' for i,n in STATE["nodes"].items())
+ return page(f'<div class="card"><h3>ساخت کاربر روی {CORE}</h3><form method="post"><div class="formgrid"><div><label>Node</label><select name="node" required>{opts}</select></div><div><label>شناسه کاربر</label><input name="username" required></div><div><label>نام</label><input name="name"></div><div><label>حجم GB (صفر نامحدود)</label><input name="quota" type="number" step=".1" value="0"></div><div><label>انقضا</label><input name="expires" type="date"></div><div><label>VLESS flow</label><input name="flow" placeholder="xtls-rprx-vision"></div></div><h4>اینباندها</h4><div class="inbounds">{inbound_html()}</div><p class="hint">فقط اینباندهای هم‌پروتکل را همزمان انتخاب کن.</p><label>یادداشت</label><textarea name="note"></textarea><button>ساخت و Sync</button></form></div>',"کاربر جدید")
+def make_uri(c,tag,cfg):
+ proto=next(x[1] for x in INBOUNDS if x[0]==tag);host=cfg.get("host","").strip();port=cfg.get("port")
+ if not host:return ""
+ net=cfg.get("network","ws");sec=cfg.get("security","tls");path=cfg.get("path","/");sni=cfg.get("sni") or host;wh=cfg.get("ws_host","")
+ name=quote(c["username"]+"-"+tag,safe="")
+ q={"type":net,"security":sec}
+ if net=="ws":q.update(path=path,host=wh)
+ if sec in ("tls","reality"):q["sni"]=sni
+ query="&".join(quote(k)+"="+quote(str(v),safe="/") for k,v in q.items() if v)
+ if proto=="vless":
+  if c.get("flow"):query+="&flow="+quote(c["flow"])
+  return f'vless://{c["vless"]}@{host}:{port}?{query}#{name}'
+ if proto=="trojan":return f'trojan://{quote(c["trojan"],safe="")}@{host}:{port}?{query}#{name}'
+ obj={"v":"2","ps":c["username"]+"-"+tag,"add":host,"port":str(port),"id":c["vmess"],"aid":"0","scy":"auto","net":net,"type":"none","host":wh,"path":path if net=="ws" else "","tls":"tls" if sec=="tls" else "","sni":sni}
+ return "vmess://"+base64.b64encode(json.dumps(obj,separators=(",",":")).encode()).decode()
 @app.route("/clients/<cid>",methods=["GET","POST"])
-@admin_required
+@admin
 def client_detail(cid):
-    c=STATE["clients"].get(cid)
-    if not c:abort(404)
-    if request.method=="GET" and c.get("panel_id") and c.get("remote_id"):
-        panel=STATE["panels"].get(c["panel_id"])
-        if panel and panel["kind"]=="PasarGuard":
-            try:
-                live=pasarguard_user(panel,c["username"])
-                c["used"]=int(live.get("used_traffic",c["used"]) or 0)
-                c["quota"]=int(live.get("data_limit",c["quota"]) or 0)
-                c["remote_subscription_url"]=live.get("subscription_url",c.get("remote_subscription_url",""))
-                c["enabled"]=live.get("status") not in ("disabled","expired")
-            except Exception as e:log("PasarGuard sync error: "+str(e)[:160])
-    if request.method=="POST":
-        act=request.form.get("action")
-        if act=="save":
-            new_quota=max(0,int(float(request.form.get("quota_gb") or 0)*1024**3))
-            new_expires=parse_exp(request.form.get("expires",""))
-            new_enabled=request.form.get("enabled")=="on"
-            if c.get("panel_id") and c.get("remote_id"):
-                panel=STATE["panels"].get(c["panel_id"])
-                if panel and panel["kind"]=="PasarGuard":
-                    pasarguard_update_user(panel,c["remote_id"],{"data_limit":new_quota,
-                        "expire":int(new_expires) if new_expires else 0,
-                        "status":"active" if new_enabled else "disabled","note":request.form.get("note","")})
-            c["name"]=request.form.get("name","");c["quota"]=new_quota
-            c["expires"]=new_expires;c["note"]=request.form.get("note","");c["enabled"]=new_enabled
-        elif act=="usage":
-            c["used"]=max(0,c["used"]+int(float(request.form.get("delta_gb") or 0)*1024**3))
-        elif act=="config":
-            uri=request.form.get("uri","").strip()
-            if not uri.startswith(("vless://","vmess://","trojan://","ss://","hysteria2://","tuic://")):flash("فرمت کانفیگ پشتیبانی نمی‌شود.");return redirect(f"/clients/{cid}")
-            c["configs"].append({"id":uuid.uuid4().hex[:10],"label":request.form.get("label","کانفیگ"),"uri":uri,"enabled":True})
-        elif act=="toggle_config":
-            cfg=next((x for x in c["configs"] if x["id"]==request.form.get("config_id")),None)
-            if cfg:cfg["enabled"]=not cfg["enabled"]
-        elif act=="delete_config":
-            c["configs"]=[x for x in c["configs"] if x["id"]!=request.form.get("config_id")]
-        elif act=="delete_client":
-            if c.get("panel_id") and c.get("remote_id"):
-                panel=STATE["panels"].get(c["panel_id"])
-                if panel and panel["kind"]=="PasarGuard":pasarguard_delete_user(panel,c["remote_id"])
-            STATE["clients"].pop(cid,None);log("حذف کاربر "+c["username"]);flash("کاربر حذف شد.");return redirect("/clients")
-        log("ویرایش کاربر "+c["username"]);flash("تغییرات اعمال شد.");return redirect(f"/clients/{cid}")
-    exp=datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d") if c["expires"] else ""
-    base=STATE["settings"]["public_base_url"].rstrip("/") or request.url_root.rstrip("/")
-    sub=base+"/sub/"+c["token"]
-    cfgrows=""
-    for x in c["configs"]:
-        cfgrows+=f"""<tr><td>{x['label']}</td><td>{x['uri'][:34]}…</td><td>{'فعال' if x['enabled'] else 'خاموش'}</td><td><form method="post" style="display:inline"><input type="hidden" name="action" value="toggle_config"><input type="hidden" name="config_id" value="{x['id']}"><button class="secondary">{'خاموش' if x['enabled'] else 'فعال'}</button></form> <form method="post" style="display:inline"><input type="hidden" name="action" value="delete_config"><input type="hidden" name="config_id" value="{x['id']}"><button class="danger">حذف</button></form></td></tr>"""
-    return page(f"""<div class="card"><h3>مدیریت {c['username']}</h3><div class="muted small">لینک اشتراک اختصاصی</div><p class="break">{sub}</p><button class="secondary" onclick="navigator.clipboard.writeText('{sub}')">کپی لینک</button><p class="muted small">این لینک را در برنامه کلاینت V2Ray به‌عنوان Subscription وارد کنید.</p></div>
-    <div class="card"><h3>مشخصات و محدودیت‌ها</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>نام نمایشی</label><input name="name" value="{c['name']}"></div><div><label>سقف حجم GB (صفر=نامحدود)</label><input name="quota_gb" type="number" step=".1" value="{c['quota']/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expires" type="date" value="{exp}"></div></div><label><input type="checkbox" name="enabled" {'checked' if c['enabled'] else ''}> فعال‌بودن اشتراک</label><label>یادداشت</label><textarea name="note">{c['note']}</textarea><button>ذخیره</button></form></div>
-    <div class="card"><h3>مدیریت مصرف</h3><p>مصرف: <b>{fmt(c['used'])}</b> | حجم کل: <b>{fmt(c['quota']) if c['quota'] else 'نامحدود'}</b> | باقی‌مانده: <b>{fmt(max(0,c['quota']-c['used'])) if c['quota'] else 'نامحدود'}</b></p><form method="post"><input type="hidden" name="action" value="usage"><label>تغییر مصرف GB (منفی برای کم‌کردن مصرف)</label><input name="delta_gb" type="number" step=".1" value="0"><button class="secondary">اعمال</button></form></div>
-    <div class="card"><h3>کانفیگ‌های این اشتراک</h3><form method="post"><input type="hidden" name="action" value="config"><label>عنوان کانفیگ</label><input name="label" placeholder="سرور آلمان"><label>URI کانفیگ</label><textarea name="uri" required placeholder="vless://..."></textarea><button>افزودن کانفیگ</button></form><table><tr><th>عنوان</th><th>مقدمه URI</th><th>وضعیت</th><th>عملیات</th></tr>{cfgrows or '<tr><td colspan="4">کانفیگی وجود ندارد.</td></tr>'}</table></div>
-    <div class="card"><form method="post" onsubmit="return confirm('این کاربر حذف شود؟')"><input type="hidden" name="action" value="delete_client"><button class="danger">حذف کامل کاربر</button></form></div>""","مدیریت کاربر")
-
+ c=STATE["clients"].get(cid)
+ if not c:abort(404)
+ if request.method=="POST":
+  try:
+   act=request.form["action"];n=STATE["nodes"].get(c["node"])
+   if act=="save":
+    c["name"]=request.form.get("name","");c["quota"]=int(float(request.form.get("quota") or 0)*1024**3);c["expires"]=expiry(request.form.get("expires",""));c["note"]=request.form.get("note","");c["enabled"]=request.form.get("enabled")=="on"
+    if n:
+     if active(c):sync(n,c);c["remote_off"]=False
+     else:unsync(n,c);c["remote_off"]=True
+   elif act=="conn":
+    tag=request.form["tag"]
+    if tag not in c["inbounds"]:raise ValueError("inbound نامعتبر")
+    default=next(x[2] for x in INBOUNDS if x[0]==tag)
+    cfg={"host":request.form.get("host",""),"port":int(request.form.get("port") or default),"network":request.form.get("network","ws"),"security":request.form.get("security","tls"),"path":request.form.get("path","/"),"sni":request.form.get("sni",""),"ws_host":request.form.get("ws_host","")}
+    c["connection"][tag]=cfg
+   elif act=="refresh":update_usage(c);flash("آمار از Node خوانده شد.")
+   elif act=="delete":
+    if n:unsync(n,c)
+    STATE["clients"].pop(cid);flash("کاربر از Node حذف شد.");return redirect("/clients")
+   if act!="refresh":flash("تغییرات ذخیره شد.")
+  except Exception as e:flash("خطا: "+str(e)[:220])
+  return redirect("/clients/"+cid)
+ try:update_usage(c)
+ except Exception as e:log("stats error "+str(e))
+ ex=datetime.fromtimestamp(c["expires"]).strftime("%Y-%m-%d") if c.get("expires") else ""
+ base=STATE["settings"]["public_base_url"] or request.url_root.rstrip("/");sub=base+"/sub/"+c["token"]
+ forms="";uris=[]
+ for tag in c["inbounds"]:
+  cfg=c["connection"].get(tag,{});default=next(x[2] for x in INBOUNDS if x[0]==tag);uri=make_uri(c,tag,cfg)
+  if uri:uris.append(uri)
+  forms+=f'<div class="card"><h4>{tag}</h4><form method="post"><input type="hidden" name="action" value="conn"><input type="hidden" name="tag" value="{tag}"><div class="formgrid"><div><label>Host عمومی</label><input name="host" value="{cfg.get("host","")}" required></div><div><label>Port</label><input name="port" type="number" value="{cfg.get("port",default)}"></div><div><label>Transport</label><select name="network"><option value="ws">WebSocket</option><option value="tcp">TCP</option><option value="grpc">gRPC</option><option value="httpupgrade">HTTPUpgrade</option></select></div><div><label>Security</label><select name="security"><option value="tls">TLS</option><option value="none">None</option><option value="reality">Reality</option></select></div><div><label>Path</label><input name="path" value="{cfg.get("path","/")}"></div><div><label>WS Host</label><input name="ws_host" value="{cfg.get("ws_host","")}"></div><div><label>SNI</label><input name="sni" value="{cfg.get("sni","")}"></div></div><button>ذخیره اتصال</button></form>{("<p class=break>"+uri+"</p>") if uri else "<p class=hint>برای تولید لینک، Host را وارد و ذخیره کن.</p>"}</div>'
+ links="\n".join(uris)
+ return page(f'<div class="card"><h3>{c["username"]}</h3><p class="break">{sub}</p><button class="secondary" onclick="navigator.clipboard.writeText(\'{sub}\')">کپی اشتراک</button><p>مصرف: {fmt(c["used"])} | سقف: {fmt(c["quota"]) if c["quota"] else "نامحدود"} | {"فعال" if active(c) else "غیرفعال"}</p><form method="post"><input type="hidden" name="action" value="refresh"><button class="secondary">تازه‌سازی آمار</button></form></div><div class="card"><h3>تنظیمات کاربر</h3><form method="post"><input type="hidden" name="action" value="save"><label>نام</label><input name="name" value="{c["name"]}"><label>حجم GB</label><input name="quota" type="number" step=".1" value="{c["quota"]/1024**3:.2f}"><label>انقضا</label><input name="expires" type="date" value="{ex}"><label><input type="checkbox" name="enabled" {"checked" if c["enabled"] else ""}> فعال</label><textarea name="note">{c["note"]}</textarea><button>ذخیره و Sync</button></form></div><h3>تولید کانفیگ</h3><p class="hint">Host، TLS، path و SNI را مطابق پیکربندی واقعی Core وارد کن؛ این مقادیر از tag و port قابل حدس نیستند.</p>{forms}<div class="card"><h3>کانفیگ‌های اشتراک</h3><textarea readonly rows="6">{links}</textarea><button class="secondary" onclick="navigator.clipboard.writeText(document.querySelector('textarea[readonly]').value)">کپی کانفیگ‌ها</button></div><div class="card"><form method="post" onsubmit="return confirm(\'کاربر حذف شود؟\')"><input type="hidden" name="action" value="delete"><button class="danger">حذف کاربر از Node</button></form></div>',"مدیریت کاربر")
 @app.get("/sub/<token>")
 def subscription(token):
-    c=next((x for x in STATE["clients"].values() if secrets.compare_digest(x["token"],token)),None)
-    if not c or not active(c):abort(404)
-    if c.get("panel_id") and c.get("remote_subscription_url"):
-        panel=STATE["panels"].get(c["panel_id"])
-        if panel:
-            try:
-                upstream=requests.get(c["remote_subscription_url"],timeout=20,verify=panel["verify_tls"])
-                upstream.raise_for_status()
-                return Response(upstream.content,status=upstream.status_code,
-                    headers={"Content-Type":upstream.headers.get("Content-Type","text/plain"),"Cache-Control":"no-store"})
-            except Exception:abort(502)
-    links=[x["uri"] for x in c["configs"] if x["enabled"]]
-    if not links:return Response("No active configurations",status=404,mimetype="text/plain")
-    data=base64.b64encode("\n".join(links).encode()).decode()
-    title=base64.b64encode((STATE["settings"]["subscription_note"]+" "+c["username"]).encode()).decode()
-    return Response(data,mimetype="text/plain; charset=utf-8",headers={"profile-title":"base64: "+title,"Cache-Control":"no-store","profile-update-interval":"6"})
-
+ c=next((x for x in STATE["clients"].values() if secrets.compare_digest(x["token"],token)),None)
+ if not c or not active(c):abort(404)
+ links=[make_uri(c,t,c["connection"].get(t,{})) for t in c["inbounds"]];links=[x for x in links if x]
+ if not links:return Response("No configured inbounds",404,mimetype="text/plain")
+ data=base64.b64encode("\n".join(links).encode()).decode()
+ return Response(data,mimetype="text/plain",headers={"profile-title":"base64: "+base64.b64encode(("Sukot-Core "+c["username"]).encode()).decode(),"Cache-Control":"no-store","profile-update-interval":"6"})
 @app.get("/logs")
-@admin_required
+@admin
 def logs():
-    rows="".join(f"<tr><td>{x['at']}</td><td>{x['msg']}</td></tr>" for x in STATE["logs"])
-    return page(f'<div class="card"><h3>گزارش فعالیت</h3><table><tr><th>زمان</th><th>رویداد</th></tr>{rows or "<tr><td colspan=2>گزارشی وجود ندارد.</td></tr>"}</table></div>',"گزارش‌ها")
-
+ rows="".join(f'<tr><td>{x["at"]}</td><td>{x["msg"]}</td></tr>' for x in STATE["logs"])
+ return page(f'<div class="card"><h3>گزارش‌ها</h3><table><tr><th>زمان</th><th>رویداد</th></tr>{rows}</table></div>',"گزارش")
 @app.errorhandler(404)
-def nf(e):return page('<div class="card"><h2>یافت نشد</h2><a href="/">بازگشت</a></div>',"404"),404
-@app.errorhandler(500)
-def err(e):return page('<div class="card"><h2>خطای داخلی</h2><a href="/">بازگشت</a></div>',"خطا"),500
-
+def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
 if __name__=="__main__":
-    app.run(host="0.0.0.0",port=8080,debug=False)
+ threading.Thread(target=worker,daemon=True).start()
+ app.run(host="0.0.0.0",port=8080)
