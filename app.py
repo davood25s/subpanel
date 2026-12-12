@@ -23,7 +23,13 @@ def admin(f):
 def run(c): return asyncio.run(c)
 def api(n):
  p=urlparse(n["address"] if "://" in n["address"] else "https://"+n["address"])
- return Bridge.create_node(connection=Bridge.NodeType.rest,address=p.hostname,port=n["port"] or p.port or 2096,api_port=n["api_port"] or 2097,api_key=n["key"],name=n["name"],default_timeout=15)
+ key=(n.get("key") or "").strip()
+ try: uuid.UUID(key)
+ except (ValueError, AttributeError): raise ValueError("API Key نامعتبر است؛ باید UUID واقعی ساخته‌شده توسط Node سوکوت باشد.")
+ ca=(n.get("server_ca") or "").strip()
+ if not ca.startswith("-----BEGIN CERTIFICATE-----"):
+  raise ValueError("گواهی TLS نود وارد نشده؛ کد اتصال JX1 سوکوت یا متن Certificate را وارد کن.")
+ return Bridge.create_node(connection=Bridge.NodeType.grpc,address=p.hostname,port=int(n.get("port") or p.port or 62050),api_port=int(n.get("api_port") or 62051),server_ca=ca,api_key=key,name=n["name"],default_timeout=20)
 def info(n):
  async def x(): return await api(n).info()
  return run(x())
@@ -104,12 +110,19 @@ def settings():
 def nodes():
  if request.method=="POST":
   try:
-   addr=request.form["address"].strip();addr=addr if "://" in addr else "https://"+addr;p=urlparse(addr);n={"name":request.form.get("name","Sukot Node"),"address":addr.rstrip("/"),"port":int(request.form.get("port") or p.port or 2096),"api_port":int(request.form.get("api_port") or 2097),"key":request.form["key"].strip()}
-   inf=info(n);nid=uuid.uuid4().hex[:10];STATE["nodes"][nid]=n;log("node added "+n["name"]);flash("اتصال موفق؛ Node ثبت شد.")
+   addr=request.form["address"].strip();addr=addr if "://" in addr else "https://"+addr;p=urlparse(addr)
+   join_code=request.form.get("join_code","").strip()
+   key=request.form.get("key","").strip();ca=request.form.get("server_ca","").strip()
+   if join_code:
+    if not join_code.startswith("JX1."): raise ValueError("کد اتصال باید با JX1. شروع شود.")
+    raw=join_code[4:];payload=json.loads(base64.urlsafe_b64decode(raw+"="*(-len(raw)%4)))
+    key=payload.get("api_key","").strip();ca=payload.get("cert","").strip()
+   n={"name":request.form.get("name","Sukot Node").strip() or "Sukot Node","address":addr.rstrip("/"),"port":int(request.form.get("port") or p.port or 62050),"api_port":int(request.form.get("api_port") or 62051),"key":key,"server_ca":ca,"connection":"grpc"}
+   inf=info(n);nid=uuid.uuid4().hex[:10];STATE["nodes"][nid]=n;log("node added "+n["name"]);flash("اتصال gRPC به Node سوکوت موفق بود؛ Node ثبت شد.")
   except Exception as e:flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/nodes")
  rows="".join(f'<tr><td>{n["name"]}</td><td class="break">{n["address"]}</td><td>{n["port"]} / {n["api_port"]}</td><td><form method="post" action="/nodes/{i}/test"><button class="secondary">تست</button></form></td><td><form method="post" action="/nodes/{i}/delete"><button class="danger">حذف</button></form></td></tr>' for i,n in STATE["nodes"].items())
- return page(f'<div class="card"><h3>اتصال Node</h3><form method="post"><div class="formgrid"><div><label>نام</label><input name="name" value="Sukot Node"></div><div><label>آدرس Node</label><input name="address" placeholder="https://node.example.com" required></div><div><label>پورت سرویس REST</label><input name="port" type="number" value="2096"></div><div><label>پورت API مدیریتی</label><input name="api_port" type="number" value="2097"></div><div><label>API Key</label><input name="key" type="password" required></div></div><p class="hint">پورت REST پیش‌فرض 2096 و API مدیریتی 2097 است؛ اگر تنظیم Node متفاوت است، مقدار واقعی را بگذار. TLS certificate باید معتبر باشد.</p><button>تست و ثبت Node</button></form></div><div class="card"><h3>Nodeهای ثبت‌شده</h3><table><tr><th>نام</th><th>آدرس</th><th>پورت سرویس/API</th><th>تست</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>Node ثبت نشده</td></tr>"}</table></div>',"نودها")
+ return page(f'<div class="card"><h3>اتصال به Sukot-Panel-V2</h3><form method="post"><div class="formgrid"><div><label>نام</label><input name="name" value="Sukot-Core"></div><div><label>دامنه TCP Proxy سوکوت</label><input name="address" placeholder="xxxx.proxy.rlwy.net" required></div><div><label>پورت عمومی TCP Proxy</label><input name="port" type="number" value="62050" required></div><div><label>پورت API مدیریتی Node</label><input name="api_port" type="number" value="62051"></div><div><label>API Key (UUID)</label><input name="key" type="password" placeholder="از Node سوکوت"></div></div><label>کد اتصال JX1 از صفحه API Keys ← Locations سوکوت</label><textarea name="join_code" rows="3" placeholder="JX1...."></textarea><label>یا گواهی TLS نود (PEM) در صورت ورود دستی API Key</label><textarea name="server_ca" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea><p class="hint">حالت پیشنهادی: کد JX1 را وارد کن تا API Key و Certificate به‌صورت خودکار استخراج شوند. اگر دستی وارد می‌کنی، هر دو مقدار API Key و گواهی PEM لازم‌اند. نوع اتصال gRPC است؛ پورت داخلی پیش‌فرض Node برابر 62050 است. در Railway مقدار public TCP Proxy port را وارد کن، نه لزوماً 62050.</p><button>تست gRPC و ثبت Node</button></form></div><div class="card"><h3>Nodeهای ثبت‌شده</h3><table><tr><th>نام</th><th>آدرس</th><th>پورت سرویس/API</th><th>تست</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>Node ثبت نشده</td></tr>"}</table></div>',"نودها")
 @app.post("/nodes/<nid>/test")
 @admin
 def node_test(nid):
