@@ -93,8 +93,8 @@ def logout():session.clear();return redirect("/login")
 @app.get("/")
 @admin
 def home():
- cs=list(STATE["clients"].values())
- return page(f'<div class="grid"><div class="card">کل کاربران<div class="stat">{len(cs)}</div></div><div class="card">فعال<div class="stat">{sum(active(c) for c in cs)}</div></div><div class="card">مصرف ثبت‌شده<div class="stat">{fmt(sum(c.get("used",0) for c in cs))}</div></div></div><div class="card"><h3>{CORE}</h3><p>۱۰ اینباند آماده مدیریت است. داده‌ها فقط در RAM نگهداری می‌شوند.</p><a class="btn" href="/panel-users">مدیریت کاربران</a> <a class="btn secondary" href="/panel-users/new">ساخت کاربر جدید</a></div><div class="card hint">هشدار: پس از Restart اطلاعات پنل پاک می‌شود؛ کاربران قبلی ممکن است روی Node همچنان فعال بمانند و نیاز به پاک‌سازی دستی داشته باشند.</div>',"داشبورد")
+ return page('<div class="card"><h2>مدیریت پنل سوکوت</h2><p class="hint">اتصال مستقیم به پنل اصلی برقرار می‌شود؛ برای ساخت و مدیریت کاربران نیازی به افزودن Node نیست.</p><a class="btn" href="/panel-users">مشاهده کاربران</a> <a class="btn secondary" href="/panel-users/new">ساخت کاربر جدید</a></div><div class="card"><h3>اتصال پنل اصلی</h3><p class="hint">آدرس پنل و API Key را از این بخش مدیریت کن.</p><a class="btn secondary" href="/connect">تنظیم اتصال سوکوت</a></div>',"داشبورد")
+
 @app.route("/settings",methods=["GET","POST"])
 @admin
 def settings():
