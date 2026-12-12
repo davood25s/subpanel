@@ -467,7 +467,7 @@ def panel_user_detail(username):
   if panel_sub and not panel_sub.startswith(("https://","http://")): panel_sub=get_panel(PANEL_CTX.get()).get("panel_url","").rstrip("/")+"/"+panel_sub.lstrip("/")
   token=subscription_token(username,PANEL_CTX.get())
   if panel_sub:
-   with db() as con: con.execute("UPDATE subscriptions SET source_url=? WHERE username=?",(panel_sub,username))
+   with db() as con: con.execute("UPDATE subscriptions SET source_url=? WHERE panel_id=? AND username=?",(panel_sub,PANEL_CTX.get(),username))
   base=STATE["settings"].get("public_base_url") or request.url_root.rstrip("/")
   sub=base+"/s/"+token
   pset=u.get("proxy_settings") or {}; protocols=[k for k,v in pset.items() if v]
@@ -487,13 +487,13 @@ def panel_user_configs(username):
    owner=con.execute('SELECT source_url FROM subscriptions WHERE panel_id=? AND username=?',(PANEL_CTX.get(),username)).fetchone()
   source_url=(owner['source_url'] if owner else '') or str(detail.get('subscription_url') or '')
   if source_url and not source_url.startswith(('https://','http://')):
-   source_url=get_panel(owner['panel_id']).get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
+   source_url=get_panel(PANEL_CTX.get()).get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
   if source_url:
    with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE panel_id=? AND username=?',(source_url,PANEL_CTX.get(),username))
   upstream=[]
   upstream_error=''
   if source_url:
-   try: upstream=fetch_main_subscription(source_url,owner['panel_id'])
+   try: upstream=fetch_main_subscription(source_url,PANEL_CTX.get())
    except Exception as e: upstream_error=str(e)[:160]
   if request.method=='POST':
    action=request.form.get('action','')
@@ -619,7 +619,7 @@ def independent_subscription(token):
   try:
    detail=panel_api('GET','/api/user/by-username/'+quote(owner['username'],safe=''),panel_id=owner['panel_id'])
    source_url=str((detail or {}).get('subscription_url') or '')
-   if source_url and not source_url.startswith(('https://','http://')): source_url=STATE['settings'].get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
+   if source_url and not source_url.startswith(('https://','http://')): source_url=get_panel(owner['panel_id']).get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
    if source_url:
     with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE panel_id=? AND username=?',(source_url,owner['panel_id'],owner['username']))
   except Exception as e: log('main subscription URL lookup failed: '+str(e)[:160])
@@ -664,7 +664,7 @@ def panel_user_new():
    return redirect("/panel-users/"+quote(str((result or {}).get("username") or username),safe="")+"?panel_id="+PANEL_CTX.get())
   except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
  opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
- return page(f'<div class="card"><h3>ساخت کاربر در مشتی - {html.escape(get_panel(PANEL_CTX.get())["name"])}</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><input type="hidden" name="panel_id" value="{PANEL_CTX.get()}"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
+ return page(f'<div class="card"><h3>ساخت کاربر در مشتی - {html.escape(get_panel(PANEL_CTX.get())["name"])}</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="get"><label>انتخاب پنل</label><select name="panel_id" onchange="this.form.submit()">{''.join(f"<option value=\"{p['id']}\" {'selected' if p['id']==PANEL_CTX.get() else ''}>{html.escape(p['name'])}</option>" for p in all_panels())}</select><noscript><button>انتخاب</button></noscript></form><form method="post"><input type="hidden" name="panel_id" value="{PANEL_CTX.get()}"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
 
 threading.Thread(target=worker,daemon=True).start()
 
