@@ -9,8 +9,8 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 app=Flask(__name__); app.secret_key=secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
-STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_api_key":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
-CORE="Sukot-Core"
+STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"مشتی","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_api_key":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
+CORE="مشتی"
 INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
 def log(s):
  with LOCK: STATE["logs"].insert(0,{"at":datetime.now().strftime("%Y-%m-%d %H:%M:%S"),"msg":str(s)[:240]}); del STATE["logs"][100:]
@@ -25,10 +25,10 @@ def api(n):
  p=urlparse(n["address"] if "://" in n["address"] else "https://"+n["address"])
  key=(n.get("key") or "").strip()
  try: uuid.UUID(key)
- except (ValueError, AttributeError): raise ValueError("API Key نامعتبر است؛ باید UUID واقعی ساخته‌شده توسط Node سوکوت باشد.")
+ except (ValueError, AttributeError): raise ValueError("API Key نامعتبر است؛ باید UUID واقعی ساخته‌شده توسط Node مشتی باشد.")
  ca=(n.get("server_ca") or "").strip()
  if not ca.startswith("-----BEGIN CERTIFICATE-----"):
-  raise ValueError("گواهی TLS نود وارد نشده؛ کد اتصال JX1 سوکوت یا متن Certificate را وارد کن.")
+  raise ValueError("گواهی TLS نود وارد نشده؛ کد اتصال JX1 مشتی یا متن Certificate را وارد کن.")
  return Bridge.create_node(connection=Bridge.NodeType.grpc,address=p.hostname,port=int(n.get("port") or p.port or 62050),api_port=int(n.get("api_port") or 62051),server_ca=ca,api_key=key,name=n["name"],default_timeout=20)
 def info(n):
  async def x(): return await api(n).info()
@@ -79,7 +79,7 @@ def worker():
     except Exception as e:log("disable error "+str(e))
 BASE="""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}}</title><style>
 @import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}
-/* SUKOT visual refresh */
+/* مشتی visual refresh */
 :root{--bg:#070b14;--card:#101a2d;--line:#263958;--muted:#93a8c8;--txt:#f2f6ff;--accent:#7c8cff;--cyan:#44d8d0}
 body{background:radial-gradient(900px 500px at 100% -10%,#253b70 0%,transparent 62%),radial-gradient(700px 420px at 0% 30%,#142b3b 0%,transparent 65%),#070b14}
 .wrap{max-width:1320px;padding:28px 22px}
@@ -100,8 +100,8 @@ table{border-collapse:separate;border-spacing:0 6px}th{font-size:12px;color:#9fb
 .kpi{min-height:126px;display:flex;flex-direction:column;justify-content:center;gap:7px}.kpi .stat{font-size:29px}.sub-link{background:#071224;border:1px dashed #536b99;border-radius:13px;padding:14px;direction:ltr;text-align:left;overflow-wrap:anywhere;color:#b9d0ff}
 .user-row:hover td{background:#152744}
 @media(max-width:650px){.wrap{padding:12px}.top{align-items:flex-start}.brand{font-size:23px}.nav{width:100%}.nav a{font-size:12px;padding:7px 9px}.card{padding:16px;border-radius:16px}td,th{white-space:nowrap}}
-</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">مدیریت کاربران پنل اصلی سوکوت</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
-def page(body,title="Sukot SubPanel"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
+</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">مشتی</span></div><div class="muted small">مدیریت کاربران پنل اصلی مشتی</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال مشتی</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
+def page(body,title="مشتی"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
 def health():return jsonify(status="ok",storage="memory",core=CORE)
 @app.route("/login",methods=["GET","POST"])
@@ -121,13 +121,13 @@ def home():
   quota=sum(int(u.get("data_limit") or 0) for u in users)
   stats=f'<div class="grid"><div class="card kpi"><div class="stat-label">کل کاربران</div><div class="stat">{total}</div></div><div class="card kpi"><div class="stat-label">کاربران فعال</div><div class="stat">{limited}</div></div><div class="card kpi"><div class="stat-label">مصرف ثبت‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">مجموع سقف پلن‌ها</div><div class="stat">{fmt(quota) if quota else "نامحدود / تعریف‌نشده"}</div></div></div>'
  except Exception as e: stats=f'<div class="card"><p>برای نمایش آمار، اتصال پنل اصلی را بررسی کن.</p><p class="hint">{str(e)[:180]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>'
- return page(f'<div class="card"><div class="top"><div><h2>خوش آمدی به SUKOT</h2><p class="hint">مرکز مدیریت اشتراک‌ها و کاربران پنل سوکوت</p></div><a class="btn" href="/panel-users/new">＋ ساخت کاربر</a></div>{stats}<div class="grid"><div class="card"><h3>مدیریت کاربران</h3><p class="hint">جست‌وجو، مشاهده مصرف، ویرایش حجم و تاریخ انقضا و مدیریت اشتراک.</p><a class="btn" href="/panel-users">ورود به کاربران</a></div><div class="card"><h3>اتصال اصلی</h3><p class="hint">اتصال امن با آدرس پنل و API Key.</p><a class="btn secondary" href="/connect">تنظیم اتصال سوکوت</a></div></div></div>',"داشبورد")
+ return page(f'<div class="card"><div class="top"><div><h2>خوش آمدی به مشتی</h2><p class="hint">مرکز مدیریت اشتراک‌ها و کاربران پنل مشتی</p></div><a class="btn" href="/panel-users/new">＋ ساخت کاربر</a></div>{stats}<div class="grid"><div class="card"><h3>مدیریت کاربران</h3><p class="hint">جست‌وجو، مشاهده مصرف، ویرایش حجم و تاریخ انقضا و مدیریت اشتراک.</p><a class="btn" href="/panel-users">ورود به کاربران</a></div><div class="card"><h3>اتصال اصلی</h3><p class="hint">اتصال امن با آدرس پنل و API Key.</p><a class="btn secondary" href="/connect">تنظیم اتصال مشتی</a></div></div></div>',"داشبورد")
 
 @app.route("/settings",methods=["GET","POST"])
 @admin
 def settings():
  if request.method=="POST":
-  if request.form.get("action")=="site":STATE["settings"].update(site_name=request.form.get("site_name","Sukot").strip(),public_base_url=request.form.get("base","").strip().rstrip("/"));flash("ذخیره شد.")
+  if request.form.get("action")=="site":STATE["settings"].update(site_name=request.form.get("site_name","مشتی").strip(),public_base_url=request.form.get("base","").strip().rstrip("/"));flash("ذخیره شد.")
   elif secrets.compare_digest(request.form.get("old",""),STATE["admin_pass"]) and len(request.form.get("new",""))>=8:STATE["admin_user"]=request.form.get("user","admin");STATE["admin_pass"]=request.form["new"];flash("رمز عوض شد.")
   else:flash("رمز فعلی اشتباه است یا رمز جدید کوتاه است.")
   return redirect("/settings")
@@ -146,12 +146,12 @@ def nodes():
     if not join_code.startswith("JX1."): raise ValueError("کد اتصال باید با JX1. شروع شود.")
     raw=join_code[4:];payload=json.loads(base64.urlsafe_b64decode(raw+"="*(-len(raw)%4)))
     key=payload.get("api_key","").strip();ca=payload.get("cert","").strip()
-   n={"name":request.form.get("name","Sukot Node").strip() or "Sukot Node","address":addr.rstrip("/"),"port":int(request.form.get("port") or p.port or 62050),"api_port":int(request.form.get("api_port") or 62051),"key":key,"server_ca":ca,"connection":"grpc"}
-   inf=info(n);nid=uuid.uuid4().hex[:10];STATE["nodes"][nid]=n;log("node added "+n["name"]);flash("اتصال gRPC به Node سوکوت موفق بود؛ Node ثبت شد.")
+   n={"name":request.form.get("name","مشتی Node").strip() or "مشتی Node","address":addr.rstrip("/"),"port":int(request.form.get("port") or p.port or 62050),"api_port":int(request.form.get("api_port") or 62051),"key":key,"server_ca":ca,"connection":"grpc"}
+   inf=info(n);nid=uuid.uuid4().hex[:10];STATE["nodes"][nid]=n;log("node added "+n["name"]);flash("اتصال gRPC به Node مشتی موفق بود؛ Node ثبت شد.")
   except Exception as e:flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/nodes")
  rows="".join(f'<tr><td>{n["name"]}</td><td class="break">{n["address"]}</td><td>{n["port"]} / {n["api_port"]}</td><td><form method="post" action="/nodes/{i}/test"><button class="secondary">تست</button></form></td><td><form method="post" action="/nodes/{i}/delete"><button class="danger">حذف</button></form></td></tr>' for i,n in STATE["nodes"].items())
- return page(f'<div class="card"><h3>اتصال به Sukot-Panel-V2</h3><form method="post"><div class="formgrid"><div><label>نام</label><input name="name" value="Sukot-Core"></div><div><label>دامنه TCP Proxy سوکوت</label><input name="address" placeholder="xxxx.proxy.rlwy.net" required></div><div><label>پورت عمومی TCP Proxy</label><input name="port" type="number" value="62050" required></div><div><label>پورت API مدیریتی Node</label><input name="api_port" type="number" value="62051"></div><div><label>API Key (UUID)</label><input name="key" type="password" placeholder="از Node سوکوت"></div></div><label>کد اتصال JX1 از صفحه API Keys ← Locations سوکوت</label><textarea name="join_code" rows="3" placeholder="JX1...."></textarea><label>یا گواهی TLS نود (PEM) در صورت ورود دستی API Key</label><textarea name="server_ca" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea><p class="hint">حالت پیشنهادی: کد JX1 را وارد کن تا API Key و Certificate به‌صورت خودکار استخراج شوند. اگر دستی وارد می‌کنی، هر دو مقدار API Key و گواهی PEM لازم‌اند. نوع اتصال gRPC است؛ پورت داخلی پیش‌فرض Node برابر 62050 است. در Railway مقدار public TCP Proxy port را وارد کن، نه لزوماً 62050.</p><button>تست gRPC و ثبت Node</button></form></div><div class="card"><h3>Nodeهای ثبت‌شده</h3><table><tr><th>نام</th><th>آدرس</th><th>پورت سرویس/API</th><th>تست</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>Node ثبت نشده</td></tr>"}</table></div>',"نودها")
+ return page(f'<div class="card"><h3>اتصال به مشتی-Panel-V2</h3><form method="post"><div class="formgrid"><div><label>نام</label><input name="name" value="مشتی"></div><div><label>دامنه TCP Proxy مشتی</label><input name="address" placeholder="xxxx.proxy.rlwy.net" required></div><div><label>پورت عمومی TCP Proxy</label><input name="port" type="number" value="62050" required></div><div><label>پورت API مدیریتی Node</label><input name="api_port" type="number" value="62051"></div><div><label>API Key (UUID)</label><input name="key" type="password" placeholder="از Node مشتی"></div></div><label>کد اتصال JX1 از صفحه API Keys ← Locations مشتی</label><textarea name="join_code" rows="3" placeholder="JX1...."></textarea><label>یا گواهی TLS نود (PEM) در صورت ورود دستی API Key</label><textarea name="server_ca" rows="4" placeholder="-----BEGIN CERTIFICATE-----"></textarea><p class="hint">حالت پیشنهادی: کد JX1 را وارد کن تا API Key و Certificate به‌صورت خودکار استخراج شوند. اگر دستی وارد می‌کنی، هر دو مقدار API Key و گواهی PEM لازم‌اند. نوع اتصال gRPC است؛ پورت داخلی پیش‌فرض Node برابر 62050 است. در Railway مقدار public TCP Proxy port را وارد کن، نه لزوماً 62050.</p><button>تست gRPC و ثبت Node</button></form></div><div class="card"><h3>Nodeهای ثبت‌شده</h3><table><tr><th>نام</th><th>آدرس</th><th>پورت سرویس/API</th><th>تست</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>Node ثبت نشده</td></tr>"}</table></div>',"نودها")
 @app.post("/nodes/<nid>/test")
 @admin
 def node_test(nid):
@@ -279,7 +279,7 @@ def subscription(token):
  links=[make_uri(c,t,c["connection"].get(t,{})) for t in c["inbounds"]];links=[x for x in links if x]
  if not links:return Response("No configured inbounds",404,mimetype="text/plain")
  data=base64.b64encode("\n".join(links).encode()).decode()
- return Response(data,mimetype="text/plain",headers={"profile-title":"base64: "+base64.b64encode(("Sukot-Core "+c["username"]).encode()).decode(),"Cache-Control":"no-store","profile-update-interval":"6"})
+ return Response(data,mimetype="text/plain",headers={"profile-title":"base64: "+base64.b64encode(("مشتی "+c["username"]).encode()).decode(),"Cache-Control":"no-store","profile-update-interval":"6"})
 @app.get("/logs")
 @admin
 def logs():
@@ -288,12 +288,12 @@ def logs():
 @app.errorhandler(404)
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
 
-# Direct HTTPS integration with the Sukot / PasarGuard panel using a panel API key.
+# Direct HTTPS integration with the مشتی / PasarGuard panel using a panel API key.
 def panel_api(method, path, payload=None):
  s=STATE["settings"]; base=(s.get("panel_url") or "").strip().rstrip("/")
  key=(s.get("panel_api_key") or "").strip()
- if not base: raise ValueError("آدرس پنل سوکوت ثبت نشده است.")
- if not key: raise ValueError("API Key پنل سوکوت ثبت نشده است.")
+ if not base: raise ValueError("آدرس پنل مشتی ثبت نشده است.")
+ if not key: raise ValueError("API Key پنل مشتی ثبت نشده است.")
  data=json.dumps(payload).encode() if payload is not None else None
  headers={"Accept":"application/json","X-Api-Key":key}
  if data is not None: headers["Content-Type"]="application/json"
@@ -306,7 +306,7 @@ def panel_api(method, path, payload=None):
   raw=e.read().decode(errors="replace")
   try: val=json.loads(raw)
   except Exception: val={"detail":raw[:300]}
-  raise RuntimeError(f"API سوکوت ({e.code}): {val.get('detail',val)}")
+  raise RuntimeError(f"API مشتی ({e.code}): {val.get('detail',val)}")
  except urllib.error.URLError as e:
   raise RuntimeError("ارتباط با پنل برقرار نشد: "+str(e.reason))
 
@@ -325,12 +325,12 @@ def connect_sukot():
   s["panel_api_key"]=request.form.get("panel_api_key","").strip()
   try:
    panel_api("GET","/api/admin")
-   flash("اتصال به پنل سوکوت موفق شد؛ API Key معتبر است.")
-   log("Sukot panel API key connected")
+   flash("اتصال به پنل مشتی موفق شد؛ API Key معتبر است.")
+   log("مشتی panel API key connected")
   except Exception as e: flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/connect")
  s=STATE["settings"]
- return page(f"""<div class="card"><h3>اتصال به پنل اصلی Sukot</h3><p class="hint">فقط آدرس پنل و API Key لازم است. کلید را از بخش Admin → API Keys پنل اصلی بساز. کلید در حافظه RAM نگهداری می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app" required><label>API Key پنل</label><input type="password" name="panel_api_key" value="{s.get('panel_api_key','')}" placeholder="کلید API پنل" required><button>ذخیره و تست اتصال</button></form></div>""","اتصال پنل سوکوت")
+ return page(f"""<div class="card"><h3>اتصال به پنل اصلی مشتی</h3><p class="hint">فقط آدرس پنل و API Key لازم است. کلید را از بخش Admin → API Keys پنل اصلی بساز. کلید در حافظه RAM نگهداری می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app" required><label>API Key پنل</label><input type="password" name="panel_api_key" value="{s.get('panel_api_key','')}" placeholder="کلید API پنل" required><button>ذخیره و تست اتصال</button></form></div>""","اتصال پنل مشتی")
 
 
 @app.get("/panel-users")
@@ -345,9 +345,9 @@ def panel_users():
    left=max(0,limit-used) if limit else None
    status=str(u.get("status","unknown")); status_fa={"active":"فعال","disabled":"غیرفعال","limited":"محدود","expired":"منقضی","on_hold":"در انتظار"}.get(status.lower(),status)
    rows+=f'<tr class="user-row"><td><b>{username}</b></td><td><span class="pill">{status_fa}</span></td><td>{fmt(used)}</td><td>{fmt(limit) if limit else "نامحدود"}</td><td>{fmt(left) if left is not None else "—"}</td><td><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">مدیریت کاربر ←</a></td></tr>'
-  return page(f"""<div class="card"><div class="top"><div><h2>کاربران SUKOT</h2><p class="hint">مدیریت کامل اشتراک‌ها، حجم و کانفیگ هر کاربر</p></div><a class="btn" href="/panel-users/new">＋ کاربر جدید</a></div><input id="userSearch" placeholder="جست‌وجوی نام کاربر..." oninput="filterSukotUsers(this.value)"><script>function filterSukotUsers(q){{q=q.toLowerCase();document.querySelectorAll(".user-row").forEach(function(r){{r.style.display=r.innerText.toLowerCase().includes(q)?"":"none"}})}}</script><div style="overflow:auto"><table><tr><th>کاربر</th><th>وضعیت</th><th>مصرف‌شده</th><th>سقف حجم</th><th>باقی‌مانده</th><th>مدیریت</th></tr>{rows or "<tr><td colspan=6>کاربری پیدا نشد</td></tr>"}</table></div><p class="hint">آمار از API پنل اصلی دریافت می‌شود و اطلاعات ساختگی یا محلی نیست.</p></div>""","کاربران سوکوت")
+  return page(f"""<div class="card"><div class="top"><div><h2>کاربران مشتی</h2><p class="hint">مدیریت کامل اشتراک‌ها، حجم و کانفیگ هر کاربر</p></div><a class="btn" href="/panel-users/new">＋ کاربر جدید</a></div><input id="userSearch" placeholder="جست‌وجوی نام کاربر..." oninput="filterمشتیUsers(this.value)"><script>function filterمشتیUsers(q){{q=q.toLowerCase();document.querySelectorAll(".user-row").forEach(function(r){{r.style.display=r.innerText.toLowerCase().includes(q)?"":"none"}})}}</script><div style="overflow:auto"><table><tr><th>کاربر</th><th>وضعیت</th><th>مصرف‌شده</th><th>سقف حجم</th><th>باقی‌مانده</th><th>مدیریت</th></tr>{rows or "<tr><td colspan=6>کاربری پیدا نشد</td></tr>"}</table></div><p class="hint">آمار از API پنل اصلی دریافت می‌شود و اطلاعات ساختگی یا محلی نیست.</p></div>""","کاربران مشتی")
  except Exception as e:
-  return page(f'<div class="card"><h3>دریافت کاربران ممکن نشد</h3><p>{str(e)[:300]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>',"کاربران سوکوت")
+  return page(f'<div class="card"><h3>دریافت کاربران ممکن نشد</h3><p>{str(e)[:300]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>',"کاربران مشتی")
 
 @app.route("/panel-users/<path:username>",methods=["GET","POST"])
 @admin
@@ -389,20 +389,20 @@ def panel_user_new():
  try:
   templates=list_payload(panel_api("GET","/api/user_templates/simple"),"templates")
  except Exception as e:
-  return page(f'<div class="card">ابتدا اتصال سوکوت را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
+  return page(f'<div class="card">ابتدا اتصال مشتی را از <a href="/connect">اینجا</a> برقرار کن.<p>{str(e)[:250]}</p></div>',"ساخت کاربر")
  if request.method=="POST":
   try:
    username=request.form.get("username","").strip()
    if not re.fullmatch(r"[A-Za-z0-9_.-]{3,64}",username): raise ValueError("شناسه باید ۳ تا ۶۴ کاراکتر و شامل حروف انگلیسی، عدد، نقطه، خط تیره یا زیرخط باشد.")
    tid=int(request.form.get("template_id") or 0)
    result=panel_api("POST","/api/user/from_template",{"user_template_id":tid,"username":username,"note":request.form.get("note","")})
-   log("user created in Sukot panel: "+username)
+   log("user created in مشتی panel: "+username)
    sub=(result or {}).get("subscription_url","")
-   flash("کاربر در پنل اصلی سوکوت ساخته شد." + ((" لینک اشتراک: "+sub) if sub else ""))
+   flash("کاربر در پنل اصلی مشتی ساخته شد." + ((" لینک اشتراک: "+sub) if sub else ""))
    return redirect("/panel-users/"+quote(str((result or {}).get("username") or username),safe=""))
   except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
  opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
- return page(f'<div class="card"><h3>ساخت کاربر در Sukot-Core</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل سوکوت</button></form></div>',"ساخت کاربر")
+ return page(f'<div class="card"><h3>ساخت کاربر در مشتی</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
 
 threading.Thread(target=worker,daemon=True).start()
 
