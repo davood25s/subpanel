@@ -291,27 +291,24 @@ def logs():
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
 
 # Direct HTTPS integration with the مشتی / PasarGuard panel using a panel API key.
-def panel_api(method, path, payload=None, panel_id=None):
- p=get_panel(panel_id or PANEL_CTX.get())
- base=(p.get("panel_url") or "").strip().rstrip("/")
- key=(p.get("panel_api_key") or "").strip()
- if not base: raise ValueError("آدرس پنل مشتی ثبت نشده است.")
- if not key: raise ValueError("API Key پنل مشتی ثبت نشده است.")
+def panel_api_direct(p,method="GET",path="/api/admin",payload=None):
+ base=(p.get("panel_url") or "").strip().rstrip("/"); key=(p.get("panel_api_key") or "").strip()
+ if not base or not key: raise ValueError("آدرس و API Key پنل الزامی است.")
  data=json.dumps(payload).encode() if payload is not None else None
  headers={"Accept":"application/json","X-Api-Key":key}
  if data is not None: headers["Content-Type"]="application/json"
  req=urllib.request.Request(base+path,data=data,method=method,headers=headers)
  try:
   with urllib.request.urlopen(req,timeout=20) as resp:
-   raw=resp.read().decode()
-   return json.loads(raw) if raw.strip() else {}
+   raw=resp.read().decode(); return json.loads(raw) if raw.strip() else {}
  except urllib.error.HTTPError as e:
   raw=e.read().decode(errors="replace")
   try: val=json.loads(raw)
   except Exception: val={"detail":raw[:300]}
   raise RuntimeError(f"API مشتی ({e.code}): {val.get('detail',val)}")
- except urllib.error.URLError as e:
-  raise RuntimeError("ارتباط با پنل برقرار نشد: "+str(e.reason))
+ except urllib.error.URLError as e: raise RuntimeError("ارتباط با پنل برقرار نشد: "+str(e.reason))
+def panel_api(method,path,payload=None,panel_id=None):
+ return panel_api_direct(get_panel(panel_id or PANEL_CTX.get()),method,path,payload)
 
 
 def list_payload(obj,key):
@@ -402,18 +399,28 @@ init_db()
 @admin
 def connect_sukot():
  if request.method=="POST":
-  s=STATE["settings"]
-  s["panel_url"]=request.form.get("panel_url","").strip().rstrip("/")
-  s["panel_api_key"]=request.form.get("panel_api_key","").strip()
+  action=request.form.get("action","save"); pid=request.form.get("panel_id","").strip()
+  if action=="delete":
+   if pid=="default": flash("پنل اول قابل حذف نیست.")
+   else:
+    with db() as con: con.execute("DELETE FROM panels WHERE id=?",(pid,))
+    if session.get("active_panel_id")==pid: session["active_panel_id"]="default"
+    flash("پنل حذف شد؛ لینک‌های قبلی آن دیگر قابل دریافت نیستند.")
+   return redirect("/connect")
+  name=request.form.get("name","").strip()[:80]; base=request.form.get("panel_url","").strip().rstrip("/"); key=request.form.get("panel_api_key","").strip()
   try:
-   panel_api("GET","/api/admin")
-   flash("اتصال به پنل مشتی موفق شد؛ API Key معتبر است.")
-   log("مشتی panel API key connected")
+   if not name or not base or not key: raise ValueError("نام، آدرس و API Key الزامی است.")
+   test={"id":pid or uuid.uuid4().hex[:16],"name":name,"panel_url":base,"panel_api_key":key}
+   panel_api_direct(test)
+   with db() as con:
+    if pid: con.execute("UPDATE panels SET name=?,panel_url=?,panel_api_key=? WHERE id=?",(name,base,key,pid))
+    else: con.execute("INSERT INTO panels VALUES(?,?,?,?,?)",(test["id"],name,base,key,datetime.now(timezone.utc).isoformat()))
+   flash("اتصال تست شد و پنل ذخیره شد.")
   except Exception as e: flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/connect")
- s=STATE["settings"]
- return page(f"""<div class="card"><h3>اتصال به پنل اصلی مشتی</h3><p class="hint">فقط آدرس پنل و API Key لازم است. کلید را از بخش Admin → API Keys پنل اصلی بساز. کلید در حافظه RAM نگهداری می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app" required><label>API Key پنل</label><input type="password" name="panel_api_key" value="{s.get('panel_api_key','')}" placeholder="کلید API پنل" required><button>ذخیره و تست اتصال</button></form></div>""","اتصال پنل مشتی")
-
+ panels=all_panels()
+ rows="".join(f'<tr><td>{html.escape(p["name"])}</td><td class="break">{html.escape(p["panel_url"])}</td><td><a class="btn secondary" href="/panel-users?panel_id={p["id"]}">کاربران</a> <form style="display:inline" method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="panel_id" value="{p["id"]}"><button class="danger" onclick="return confirm(\'حذف پنل؟\')">حذف</button></form></td></tr>' for p in panels)
+ return page(f"""<div class="card"><h2>مدیریت پنل‌ها</h2><p class="hint">بدون محدودیت می‌توانی پنل اضافه کنی. هر پنل کاربران و اشتراک‌های مستقل خودش را دارد.</p><form method="post"><label>نام پنل</label><input name="name" required><label>آدرس پنل</label><input name="panel_url" type="url" required placeholder="https://panel.example.com"><label>API Key</label><input name="panel_api_key" type="password" required><button>تست اتصال و افزودن</button></form></div><div class="card"><h3>پنل‌های ثبت‌شده ({len(panels)})</h3><table><tr><th>نام</th><th>آدرس</th><th>عملیات</th></tr>{rows}</table></div>""","مدیریت پنل‌ها")
 
 @app.get("/panel-users")
 @admin
@@ -426,8 +433,8 @@ def panel_users():
    username=str(u.get("username","")); used=int(u.get("used_traffic") or 0); limit=int(u.get("data_limit") or 0)
    left=max(0,limit-used) if limit else None
    status=str(u.get("status","unknown")); status_fa={"active":"فعال","disabled":"غیرفعال","limited":"محدود","expired":"منقضی","on_hold":"در انتظار"}.get(status.lower(),status)
-   rows+=f'<tr class="user-row"><td><b>{username}</b></td><td><span class="pill">{status_fa}</span></td><td>{fmt(used)}</td><td>{fmt(limit) if limit else "نامحدود"}</td><td>{fmt(left) if left is not None else "—"}</td><td><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">مدیریت کاربر ←</a></td></tr>'
-  return page(f"""<div class="card"><div class="top"><div><h2>کاربران مشتی</h2><p class="hint">مدیریت کامل اشتراک‌ها، حجم و کانفیگ هر کاربر</p></div><a class="btn" href="/panel-users/new">＋ کاربر جدید</a></div><input id="userSearch" placeholder="جست‌وجوی نام کاربر..." oninput="filterمشتیUsers(this.value)"><script>function filterمشتیUsers(q){{q=q.toLowerCase();document.querySelectorAll(".user-row").forEach(function(r){{r.style.display=r.innerText.toLowerCase().includes(q)?"":"none"}})}}</script><div style="overflow:auto"><table><tr><th>کاربر</th><th>وضعیت</th><th>مصرف‌شده</th><th>سقف حجم</th><th>باقی‌مانده</th><th>مدیریت</th></tr>{rows or "<tr><td colspan=6>کاربری پیدا نشد</td></tr>"}</table></div><p class="hint">آمار از API پنل اصلی دریافت می‌شود و اطلاعات ساختگی یا محلی نیست.</p></div>""","کاربران مشتی")
+   rows+=f'<tr class="user-row"><td><b>{username}</b></td><td><span class="pill">{status_fa}</span></td><td>{fmt(used)}</td><td>{fmt(limit) if limit else "نامحدود"}</td><td>{fmt(left) if left is not None else "—"}</td><td><a class="btn secondary" href="/panel-users/{quote(username,safe="")}?panel_id={PANEL_CTX.get()}">مدیریت کاربر ←</a></td></tr>'
+  return page(f"""<div class="card"><div class="top"><div><h2>کاربران مشتی</h2><p class="hint">مدیریت کامل اشتراک‌ها، حجم و کانفیگ هر کاربر</p></div><a class="btn" href="/panel-users/new?panel_id={PANEL_CTX.get()}">＋ کاربر جدید</a></div><input id="userSearch" placeholder="جست‌وجوی نام کاربر..." oninput="filterمشتیUsers(this.value)"><script>function filterمشتیUsers(q){{q=q.toLowerCase();document.querySelectorAll(".user-row").forEach(function(r){{r.style.display=r.innerText.toLowerCase().includes(q)?"":"none"}})}}</script><div style="overflow:auto"><table><tr><th>کاربر</th><th>وضعیت</th><th>مصرف‌شده</th><th>سقف حجم</th><th>باقی‌مانده</th><th>مدیریت</th></tr>{rows or "<tr><td colspan=6>کاربری پیدا نشد</td></tr>"}</table></div><p class="hint">آمار از API پنل اصلی دریافت می‌شود و اطلاعات ساختگی یا محلی نیست.</p></div>""","کاربران مشتی")
  except Exception as e:
   return page(f'<div class="card"><h3>دریافت کاربران ممکن نشد</h3><p>{str(e)[:300]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>',"کاربران مشتی")
 
@@ -453,12 +460,12 @@ def panel_user_detail(username):
    elif action=="reset":
     panel_api("POST","/api/user/"+quote(username,safe="")+"/reset")
     flash("مصرف کاربر در پنل اصلی صفر شد.")
-   return redirect("/panel-users/"+quote(username,safe=""))
+   return redirect("/panel-users/"+quote(username,safe="")+"?panel_id="+PANEL_CTX.get())
   used=int(u.get("used_traffic") or 0); limit=int(u.get("data_limit") or 0); left=max(0,limit-used) if limit else None
   exp=u.get("expire") or ""; exp_date=str(exp)[:10] if exp else ""
   panel_sub=str(u.get("subscription_url") or "")
-  if panel_sub and not panel_sub.startswith(("https://","http://")): panel_sub=STATE["settings"].get("panel_url","").rstrip("/")+"/"+panel_sub.lstrip("/")
-  token=subscription_token(username)
+  if panel_sub and not panel_sub.startswith(("https://","http://")): panel_sub=get_panel(PANEL_CTX.get()).get("panel_url","").rstrip("/")+"/"+panel_sub.lstrip("/")
+  token=subscription_token(username,PANEL_CTX.get())
   if panel_sub:
    with db() as con: con.execute("UPDATE subscriptions SET source_url=? WHERE username=?",(panel_sub,username))
   base=STATE["settings"].get("public_base_url") or request.url_root.rstrip("/")
@@ -466,7 +473,7 @@ def panel_user_detail(username):
   pset=u.get("proxy_settings") or {}; protocols=[k for k,v in pset.items() if v]
   protocol_cards="".join(f'<div class="inbound"><b>{k.upper()}</b><p class="hint">این پروتکل در اشتراک این کاربر فعال است.</p></div>' for k in protocols) or '<p class="hint">اطلاعات پروتکل در پاسخ API ارائه نشده؛ لینک اشتراک اصلی، کانفیگ‌های فعال را ارائه می‌کند.</p>'
   status=str(u.get("status","active")); statuses="".join(f'<option value="{v}" {"selected" if status==v else ""}>{label}</option>' for v,label in [("active","فعال"),("disabled","غیرفعال"),("on_hold","در انتظار"),("limited","محدود")])
-  return page(f"""<div class="card"><div class="top"><div><h2>{username}</h2><p class="hint">صفحه اختصاصی مدیریت اشتراک</p></div><a class="btn secondary" href="/panel-users">بازگشت به کاربران</a></div><div class="grid"><div class="card kpi"><div class="stat-label">مصرف‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">حجم کل</div><div class="stat">{fmt(limit) if limit else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">باقی‌مانده</div><div class="stat">{fmt(left) if left is not None else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">وضعیت</div><div class="stat">{status}</div></div></div><h3>لینک اختصاصی اشتراک مشتی</h3><div class="sub-link">{sub}</div><p><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک اشتراک مشتی</button> <a class="btn" href="/panel-users/{quote(username,safe="")}/configs">مدیریت کانفیگ‌های اشتراک</a></p><p class="hint">این لینک مستقل از لینک اشتراک پنل اصلی است و فقط کانفیگ‌هایی را نمایش می‌دهد که در مشتی اضافه و فعال کرده‌ای.</p>{("<p class=hint>لینک اشتراک پنل اصلی: <span class=sub-link>"+panel_sub+"</span></p>") if panel_sub else ""}</div><div class="card"><h3>ویرایش حجم و وضعیت</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>حجم کل (GB) — صفر یعنی نامحدود</label><input name="data_limit_gb" type="number" step="0.1" min="0" value="{limit/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expire" type="date" value="{exp_date}"></div><div><label>وضعیت کاربر</label><select name="status">{statuses}</select></div></div><label>یادداشت</label><textarea name="note">{u.get("note") or ""}</textarea><button>ذخیره تغییرات در پنل اصلی</button></form><form method="post" onsubmit="return confirm('مصرف این کاربر صفر شود؟')"><input type="hidden" name="action" value="reset"><button class="secondary">صفر کردن مصرف</button></form></div><div class="card"><h3>کانفیگ‌های این اشتراک</h3><p class="hint">کانفیگ‌های کامل و به‌روز از لینک اشتراک اختصاصی خود کاربر دریافت می‌شوند. این پنل اطلاعات Host و تنظیمات Core را حدس نمی‌زند.</p><div class="inbounds">{protocol_cards}</div>{("<a class=btn href="+json.dumps(sub)+" target=_blank>مشاهده کانفیگ‌های اشتراک</a>") if sub else ""}</div>""","مدیریت اشتراک")
+  return page(f"""<div class="card"><div class="top"><div><h2>{username}</h2><p class="hint">صفحه اختصاصی مدیریت اشتراک</p></div><a class="btn secondary" href="/panel-users">بازگشت به کاربران</a></div><div class="grid"><div class="card kpi"><div class="stat-label">مصرف‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">حجم کل</div><div class="stat">{fmt(limit) if limit else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">باقی‌مانده</div><div class="stat">{fmt(left) if left is not None else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">وضعیت</div><div class="stat">{status}</div></div></div><h3>لینک اختصاصی اشتراک مشتی</h3><div class="sub-link">{sub}</div><p><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک اشتراک مشتی</button> <a class="btn" href="/panel-users/{quote(username,safe="")}/configs?panel_id={PANEL_CTX.get()}">مدیریت کانفیگ‌های اشتراک</a></p><p class="hint">این لینک مستقل از لینک اشتراک پنل اصلی است و فقط کانفیگ‌هایی را نمایش می‌دهد که در مشتی اضافه و فعال کرده‌ای.</p>{("<p class=hint>لینک اشتراک پنل اصلی: <span class=sub-link>"+panel_sub+"</span></p>") if panel_sub else ""}</div><div class="card"><h3>ویرایش حجم و وضعیت</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>حجم کل (GB) — صفر یعنی نامحدود</label><input name="data_limit_gb" type="number" step="0.1" min="0" value="{limit/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expire" type="date" value="{exp_date}"></div><div><label>وضعیت کاربر</label><select name="status">{statuses}</select></div></div><label>یادداشت</label><textarea name="note">{u.get("note") or ""}</textarea><button>ذخیره تغییرات در پنل اصلی</button></form><form method="post" onsubmit="return confirm('مصرف این کاربر صفر شود؟')"><input type="hidden" name="action" value="reset"><button class="secondary">صفر کردن مصرف</button></form></div><div class="card"><h3>کانفیگ‌های این اشتراک</h3><p class="hint">کانفیگ‌های کامل و به‌روز از لینک اشتراک اختصاصی خود کاربر دریافت می‌شوند. این پنل اطلاعات Host و تنظیمات Core را حدس نمی‌زند.</p><div class="inbounds">{protocol_cards}</div>{("<a class=btn href="+json.dumps(sub)+" target=_blank>مشاهده کانفیگ‌های اشتراک</a>") if sub else ""}</div>""","مدیریت اشتراک")
  except Exception as e:
   return page(f'<div class="card"><h3>دریافت اطلاعات کاربر ناموفق بود</h3><p>{str(e)[:300]}</p><a class="btn" href="/panel-users">بازگشت</a></div>',"خطای کاربر")
 
@@ -477,12 +484,12 @@ def panel_user_configs(username):
   detail=panel_api('GET','/api/user/by-username/'+quote(username,safe=''))
   if not isinstance(detail,dict): raise ValueError('اطلاعات کاربر معتبر نیست.')
   with db() as con:
-   owner=con.execute('SELECT source_url FROM subscriptions WHERE username=?',(username,)).fetchone()
+   owner=con.execute('SELECT source_url FROM subscriptions WHERE panel_id=? AND username=?',(PANEL_CTX.get(),username)).fetchone()
   source_url=(owner['source_url'] if owner else '') or str(detail.get('subscription_url') or '')
   if source_url and not source_url.startswith(('https://','http://')):
    source_url=get_panel(owner['panel_id']).get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
   if source_url:
-   with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE username=?',(source_url,username))
+   with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE panel_id=? AND username=?',(source_url,PANEL_CTX.get(),username))
   upstream=[]
   upstream_error=''
   if source_url:
@@ -496,11 +503,11 @@ def panel_user_configs(username):
     if not label: raise ValueError('برای کانفیگ نام وارد کن.')
     if not uri.lower().startswith(allowed): raise ValueError('نوع لینک کانفیگ پشتیبانی نمی‌شود.')
     if any(ch.isspace() for ch in uri): raise ValueError('لینک کانفیگ نباید فاصله یا خط جدید داشته باشد.')
-    with db() as con: con.execute('INSERT INTO subscription_configs(username,label,uri,enabled,created_at) VALUES(?,?,?,?,?)',(username,label,uri,1,datetime.now(timezone.utc).isoformat()))
+    with db() as con: con.execute('INSERT INTO subscription_configs(panel_id,username,label,uri,enabled,created_at) VALUES(?,?,?,?,?,?)',(PANEL_CTX.get(),username,label,uri,1,datetime.now(timezone.utc).isoformat()))
     flash('کانفیگ دستی اضافه شد.')
    elif action=='toggle':
     cid=int(request.form.get('id') or 0)
-    with db() as con: con.execute('UPDATE subscription_configs SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=? AND username=?',(cid,username))
+    with db() as con: con.execute('UPDATE subscription_configs SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=? AND panel_id=? AND username=?',(cid,PANEL_CTX.get(),username))
     flash('وضعیت کانفیگ تغییر کرد.')
    elif action=='delete':
     cid=int(request.form.get('id') or 0)
@@ -511,17 +518,17 @@ def panel_user_configs(username):
     custom=request.form.get('custom_name','').strip()[:100]
     valid={hashlib.sha256(x.encode()).hexdigest() for x in upstream}
     with db() as con:
-     manual_rows=con.execute('SELECT uri FROM subscription_configs WHERE username=?',(username,)).fetchall()
+     manual_rows=con.execute('SELECT uri FROM subscription_configs WHERE panel_id=? AND username=?',(PANEL_CTX.get(),username)).fetchall()
      valid.update(hashlib.sha256(x['uri'].encode()).hexdigest() for x in manual_rows)
      if key not in valid: raise ValueError('کانفیگ برای تغییر نام پیدا نشد؛ صفحه را تازه‌سازی کن.')
-     if custom: con.execute('INSERT INTO subscription_name_overrides(username,config_key,custom_name) VALUES(?,?,?) ON CONFLICT(username,config_key) DO UPDATE SET custom_name=excluded.custom_name',(username,key,custom))
-     else: con.execute('DELETE FROM subscription_name_overrides WHERE username=? AND config_key=?',(username,key))
+     if custom: con.execute('INSERT INTO subscription_name_overrides(panel_id,username,config_key,custom_name) VALUES(?,?,?,?) ON CONFLICT(panel_id,username,config_key) DO UPDATE SET custom_name=excluded.custom_name',(PANEL_CTX.get(),username,key,custom))
+     else: con.execute('DELETE FROM subscription_name_overrides WHERE panel_id=? AND username=? AND config_key=?',(PANEL_CTX.get(),username,key))
     flash('نام نمایشی ذخیره شد.' if custom else 'نام پیش‌فرض بازیابی شد.')
-   return redirect('/panel-users/'+quote(username,safe='')+'/configs')
+   return redirect('/panel-users/'+quote(username,safe='')+'/configs?panel_id='+PANEL_CTX.get())
   with db() as con:
-   manual=con.execute('SELECT id,label,uri,enabled FROM subscription_configs WHERE username=? ORDER BY id',(username,)).fetchall()
-   overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE username=?',(username,)).fetchall()}
-  token=subscription_token(username); base=STATE['settings'].get('public_base_url') or request.url_root.rstrip('/'); sub=base+'/s/'+token
+   manual=con.execute('SELECT id,label,uri,enabled FROM subscription_configs WHERE panel_id=? AND username=? ORDER BY id',(PANEL_CTX.get(),username)).fetchall()
+   overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE panel_id=? AND username=?',(PANEL_CTX.get(),username)).fetchall()}
+  token=subscription_token(username,PANEL_CTX.get()); base=STATE['settings'].get('public_base_url') or request.url_root.rstrip('/'); sub=base+'/s/'+token
   entries=[]
   all_uris=upstream+[x['uri'] for x in manual]
   for idx,uri in enumerate(all_uris):
@@ -618,7 +625,7 @@ def independent_subscription(token):
   except Exception as e: log('main subscription URL lookup failed: '+str(e)[:160])
  upstream=[]
  if source_url:
-  try: upstream=fetch_main_subscription(source_url)
+  try: upstream=fetch_main_subscription(source_url,PANEL_CTX.get())
   except Exception as e:
    log('main subscription sync failed: '+str(e)[:180])
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
@@ -654,10 +661,10 @@ def panel_user_new():
    log("user created in مشتی panel: "+username)
    sub=(result or {}).get("subscription_url","")
    flash("کاربر در پنل اصلی مشتی ساخته شد." + ((" لینک اشتراک: "+sub) if sub else ""))
-   return redirect("/panel-users/"+quote(str((result or {}).get("username") or username),safe=""))
+   return redirect("/panel-users/"+quote(str((result or {}).get("username") or username),safe="")+"?panel_id="+PANEL_CTX.get())
   except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
  opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
- return page(f'<div class="card"><h3>ساخت کاربر در مشتی</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
+ return page(f'<div class="card"><h3>ساخت کاربر در مشتی - {html.escape(get_panel(PANEL_CTX.get())["name"])}</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><input type="hidden" name="panel_id" value="{PANEL_CTX.get()}"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل مشتی</button></form></div>',"ساخت کاربر")
 
 threading.Thread(target=worker,daemon=True).start()
 
