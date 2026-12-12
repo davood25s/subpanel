@@ -342,6 +342,8 @@ def db():
 def init_db():
  with db() as con:
   con.execute('CREATE TABLE IF NOT EXISTS subscriptions (username TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL)')
+  cols={r[1] for r in con.execute('PRAGMA table_info(subscriptions)').fetchall()}
+  if 'source_url' not in cols: con.execute('ALTER TABLE subscriptions ADD COLUMN source_url TEXT')
   con.execute('CREATE TABLE IF NOT EXISTS subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
 def subscription_token(username):
  with db() as con:
@@ -413,6 +415,8 @@ def panel_user_detail(username):
   panel_sub=str(u.get("subscription_url") or "")
   if panel_sub and not panel_sub.startswith(("https://","http://")): panel_sub=STATE["settings"].get("panel_url","").rstrip("/")+"/"+panel_sub.lstrip("/")
   token=subscription_token(username)
+  if panel_sub:
+   with db() as con: con.execute("UPDATE subscriptions SET source_url=? WHERE username=?",(panel_sub,username))
   base=STATE["settings"].get("public_base_url") or request.url_root.rstrip("/")
   sub=base+"/s/"+token
   pset=u.get("proxy_settings") or {}; protocols=[k for k,v in pset.items() if v]
@@ -457,14 +461,39 @@ def panel_user_configs(username):
  except Exception as e:
   return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{str(e)[:250]}</p><a class="btn" href="/panel-users">بازگشت به کاربران</a></div>','خطا')
 
+def fetch_main_subscription(source_url):
+ parsed=urlparse(source_url)
+ panel=urlparse((STATE['settings'].get('panel_url') or '').strip())
+ if parsed.scheme not in ('http','https') or not parsed.hostname or parsed.hostname.lower()!=(panel.hostname or '').lower():
+  raise ValueError('آدرس اشتراک اصلی با دامنه پنل متصل‌شده مطابقت ندارد.')
+ if not parsed.path.startswith('/sub/'): raise ValueError('مسیر اشتراک اصلی معتبر نیست.')
+ req=urllib.request.Request(source_url,headers={'Accept':'text/plain,*/*','User-Agent':'Mushti-SubPanel/1.0'})
+ with urllib.request.urlopen(req,timeout=15) as resp: raw=resp.read(2*1024*1024)
+ if not raw: return []
+ value=raw.decode('utf-8-sig',errors='replace').strip()
+ try:
+  compact=''.join(value.split())
+  decoded=base64.b64decode(compact+'='*((4-len(compact)%4)%4),validate=False).decode('utf-8-sig',errors='strict')
+  if '://' in decoded or decoded.startswith('#'): value=decoded
+ except Exception: pass
+ return [line.strip() for line in value.splitlines() if line.strip() and '://' in line]
+
 @app.get('/s/<token>')
 def independent_subscription(token):
  with db() as con:
-  owner=con.execute('SELECT username FROM subscriptions WHERE token=?',(token,)).fetchone()
+  owner=con.execute('SELECT username,source_url FROM subscriptions WHERE token=?',(token,)).fetchone()
   if not owner: abort(404)
   rows=con.execute('SELECT uri FROM subscription_configs WHERE username=? AND enabled=1 ORDER BY id',(owner['username'],)).fetchall()
- if not rows: return Response('No active configurations',404,mimetype='text/plain')
- content='\n'.join(x['uri'] for x in rows)
+ manual=[x['uri'] for x in rows]
+ upstream=[]
+ if owner['source_url']:
+  try: upstream=fetch_main_subscription(owner['source_url'])
+  except Exception as e:
+   log('main subscription sync failed: '+str(e)[:180])
+   if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
+ combined=list(dict.fromkeys(upstream+manual))
+ if not combined: return Response('No active configurations',404,mimetype='text/plain')
+ content='\n'.join(combined)
  data=base64.b64encode(content.encode()).decode()
  title=base64.b64encode(('مشتی '+owner['username']).encode()).decode()
  return Response(data,mimetype='text/plain',headers={'profile-title':'base64: '+title,'Cache-Control':'no-store','profile-update-interval':'6'})
