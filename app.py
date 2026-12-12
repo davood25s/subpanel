@@ -65,7 +65,7 @@ def panel_request(panel, method, path, **kwargs):
             s.cookies.update(r.cookies)
     elif panel["kind"]=="PasarGuard":
         tok=panel.get("token")
-        if not tok or panel.get("token_expires",0)<time.time()+30:
+        if not tok and (not panel.get("access_token") or panel.get("token_expires",0)<time.time()+30):
             r=s.post(urljoin(base,"api/admin/token"),
                 data={"username":panel["username"],"password":panel["password"],"grant_type":"password"},
                 headers={"Content-Type":"application/x-www-form-urlencoded"},timeout=18)
@@ -75,7 +75,7 @@ def panel_request(panel, method, path, **kwargs):
             if not tok: raise RuntimeError("PasarGuard did not return access_token.")
             panel["access_token"]=tok
             panel["token_expires"]=time.time()+int(data.get("expires_in",3600))
-        else:
+        elif not tok:
             tok=panel.get("access_token")
         s.headers["Authorization"]="Bearer "+tok
     r=s.request(method,urljoin(base,path.lstrip("/")),timeout=25,**kwargs)
