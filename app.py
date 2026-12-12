@@ -9,7 +9,7 @@ from PasarGuardNodeBridge.common import service_pb2 as service
 app=Flask(__name__); app.secret_key=secrets.token_hex(32)
 app.config.update(SESSION_COOKIE_HTTPONLY=True,SESSION_COOKIE_SAMESITE="Lax",SESSION_COOKIE_SECURE=bool(os.getenv("RAILWAY_PUBLIC_DOMAIN")))
 LOCK=threading.RLock()
-STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_user":"","panel_pass":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
+STATE={"admin_user":"admin","admin_pass":"admin","settings":{"site_name":"Sukot SubPanel","public_base_url":"","panel_url":"https://dab-production-441847e2.up.railway.app","panel_api_key":""},"panel_users":{},"nodes":{},"clients":{},"logs":[]}
 CORE="Sukot-Core"
 INBOUNDS=[("JX-VLESS-WS-1","vless",10001),("JX-VLESS-WS-2","vless",10002),("JX-TROJAN-WS","trojan",10003),("JX-VMESS-WS","vmess",10004),("JX-VLESS-HU","vless",10005),("JX-VLESS-WS-1-IP","vless",10011),("JX-VLESS-WS-2-IP","vless",10012),("JX-TROJAN-WS-IP","trojan",10013),("JX-VMESS-WS-IP","vmess",10014),("JX-VLESS-HU-IP","vless",10015)]
 def log(s):
@@ -257,36 +257,28 @@ def logs():
 @app.errorhandler(404)
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
 
-# Direct HTTPS integration with the Sukot / PasarGuard panel.
+# Direct HTTPS integration with the Sukot / PasarGuard panel using a panel API key.
 def panel_api(method, path, payload=None):
  s=STATE["settings"]; base=(s.get("panel_url") or "").strip().rstrip("/")
- if not base: raise ValueError("ابتدا آدرس پنل سوکوت را در بخش اتصال ثبت کن.")
- if not s.get("panel_user") or not s.get("panel_pass"): raise ValueError("نام کاربری و رمز پنل سوکوت تنظیم نشده است.")
- def send(m,u,data=None,headers=None):
-  req=urllib.request.Request(u,data=data,method=m,headers=headers or {})
-  try:
-   with urllib.request.urlopen(req,timeout=20) as resp:
-    raw=resp.read().decode(); return resp.status,(json.loads(raw) if raw.strip() else {})
-  except urllib.error.HTTPError as e:
-   raw=e.read().decode(errors="replace")
-   try: val=json.loads(raw)
-   except Exception: val={"detail":raw[:300]}
-   raise RuntimeError(f"API سوکوت ({e.code}): {val.get('detail',val)}")
- token=STATE.get("_panel_token")
- if not token or time.time()>STATE.get("_panel_token_exp",0):
-  form=urllib.parse.urlencode({"username":s["panel_user"],"password":s["panel_pass"]}).encode()
-  _,auth=send("POST",base+"/api/admin/token",form,{"Content-Type":"application/x-www-form-urlencoded","Accept":"application/json"})
-  token=(auth or {}).get("access_token")
-  if not token: raise RuntimeError("پنل توکن ورود برنگرداند؛ نام کاربری و رمز را بررسی کن.")
-  STATE["_panel_token"]=token; STATE["_panel_token_exp"]=time.time()+int((auth or {}).get("expires_in",900))-30
+ key=(s.get("panel_api_key") or "").strip()
+ if not base: raise ValueError("آدرس پنل سوکوت ثبت نشده است.")
+ if not key: raise ValueError("API Key پنل سوکوت ثبت نشده است.")
  data=json.dumps(payload).encode() if payload is not None else None
- headers={"Accept":"application/json","Authorization":"Bearer "+token}
+ headers={"Accept":"application/json","X-Api-Key":key}
  if data is not None: headers["Content-Type"]="application/json"
- try: return send(method,base+path,data,headers)[1]
- except RuntimeError as e:
-  if "401" not in str(e): raise
-  STATE.pop("_panel_token",None); STATE["_panel_token_exp"]=0
-  return panel_api(method,path,payload)
+ req=urllib.request.Request(base+path,data=data,method=method,headers=headers)
+ try:
+  with urllib.request.urlopen(req,timeout=20) as resp:
+   raw=resp.read().decode()
+   return json.loads(raw) if raw.strip() else {}
+ except urllib.error.HTTPError as e:
+  raw=e.read().decode(errors="replace")
+  try: val=json.loads(raw)
+  except Exception: val={"detail":raw[:300]}
+  raise RuntimeError(f"API سوکوت ({e.code}): {val.get('detail',val)}")
+ except urllib.error.URLError as e:
+  raise RuntimeError("ارتباط با پنل برقرار نشد: "+str(e.reason))
+
 
 def list_payload(obj,key):
  if isinstance(obj,list): return obj
@@ -299,18 +291,16 @@ def connect_sukot():
  if request.method=="POST":
   s=STATE["settings"]
   s["panel_url"]=request.form.get("panel_url","").strip().rstrip("/")
-  s["panel_user"]=request.form.get("panel_user","").strip()
-  if request.form.get("panel_pass"): s["panel_pass"]=request.form.get("panel_pass")
+  s["panel_api_key"]=request.form.get("panel_api_key","").strip()
   try:
-   me=panel_api("GET","/api/admin")
-   role=(me or {}).get("role") or {}
-   if not role.get("is_owner"): raise ValueError("این حساب مالک پنل نیست؛ برای مدیریت کامل، حساب Owner لازم است.")
-   flash("اتصال HTTPS به پنل سوکوت موفق شد؛ دسترسی Owner تأیید شد.")
-   log("Sukot panel connected")
+   panel_api("GET","/api/admin")
+   flash("اتصال به پنل سوکوت موفق شد؛ API Key معتبر است.")
+   log("Sukot panel API key connected")
   except Exception as e: flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/connect")
  s=STATE["settings"]
- return page(f"""<div class="card"><h3>اتصال امن به پنل اصلی Sukot</h3><p class="hint">اطلاعات فقط در حافظه RAM این SubPanel می‌ماند و در GitHub ذخیره نمی‌شود. آدرس داشبورد را وارد کن؛ مسیر /dashboard حذف می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app/dashboard/" required><label>نام کاربری Owner</label><input name="panel_user" value="{s.get('panel_user','')}" required><label>رمز Owner {("(ذخیره شده؛ برای حفظ رمز خالی بگذار)" if s.get('panel_pass') else "")}</label><input type="password" name="panel_pass" placeholder="رمز ورود پنل اصلی" {(" " if s.get('panel_pass') else "required")}><button>ذخیره و آزمایش اتصال</button></form></div>""","اتصال پنل سوکوت")
+ return page(f"""<div class="card"><h3>اتصال به پنل اصلی Sukot</h3><p class="hint">فقط آدرس پنل و API Key لازم است. کلید را از بخش Admin → API Keys پنل اصلی بساز. کلید در حافظه RAM نگهداری می‌شود.</p><form method="post"><label>آدرس پنل اصلی</label><input name="panel_url" value="{s.get('panel_url','')}" placeholder="https://your-panel.up.railway.app" required><label>API Key پنل</label><input type="password" name="panel_api_key" value="{s.get('panel_api_key','')}" placeholder="کلید API پنل" required><button>ذخیره و تست اتصال</button></form></div>""","اتصال پنل سوکوت")
+
 
 @app.get("/panel-users")
 @admin
