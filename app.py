@@ -65,6 +65,9 @@ def worker():
   time.sleep(45)
   for c in list(STATE["clients"].values()):
    n=STATE["nodes"].get(c.get("node"))
+   if n:
+    try:update_usage(c)
+    except Exception as e:log("usage poll error "+str(e))
    if n and not c.get("remote_off") and not active(c):
     try:unsync(n,c);c["remote_off"]=True;log("غیرفعال‌سازی خودکار "+c["username"])
     except Exception as e:log("disable error "+str(e))
