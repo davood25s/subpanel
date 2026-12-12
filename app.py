@@ -511,7 +511,7 @@ def panel_user_configs(username):
     flash('وضعیت کانفیگ تغییر کرد.')
    elif action=='delete':
     cid=int(request.form.get('id') or 0)
-    with db() as con: con.execute('DELETE FROM subscription_configs WHERE id=? AND username=?',(cid,username))
+    with db() as con: con.execute('DELETE FROM subscription_configs WHERE id=? AND panel_id=? AND username=?',(cid,PANEL_CTX.get(),username))
     flash('کانفیگ حذف شد.')
    elif action=='rename':
     key=request.form.get('config_key','')
