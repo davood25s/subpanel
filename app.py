@@ -461,6 +461,36 @@ def panel_user_configs(username):
  except Exception as e:
   return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{str(e)[:250]}</p><a class="btn" href="/panel-users">بازگشت به کاربران</a></div>','خطا')
 
+def subscription_display_name(username):
+ # Fetch authoritative quota and expiry from the main panel for each subscription request.
+ base='MASHTI-'+str(username)
+ try:
+  u=panel_api('GET','/api/user/by-username/'+quote(str(username),safe=''))
+  used=max(0,int(u.get('used_traffic') or 0))
+  limit=max(0,int(u.get('data_limit') or 0))
+  volume=f'{max(0,limit-used)/1024**3:.2f}GB' if limit else '∞GB'
+  exp=u.get('expire')
+  if not exp:
+   days='∞D'
+  else:
+   if isinstance(exp,(int,float)):
+    end=datetime.fromtimestamp(float(exp),timezone.utc)
+   else:
+    raw=str(exp).strip()
+    try: end=datetime.fromisoformat(raw.replace('Z','+00:00'))
+    except ValueError: end=datetime.strptime(raw[:10],'%Y-%m-%d').replace(tzinfo=timezone.utc)
+    if end.tzinfo is None: end=end.replace(tzinfo=timezone.utc)
+   seconds=(end-datetime.now(timezone.utc)).total_seconds()
+   days=f'{max(0,int((seconds+86399)//86400))}D'
+  return f'{base} | {volume} | {days}'
+ except Exception as e:
+  log('subscription label lookup failed: '+str(e)[:140])
+  return base
+
+def apply_subscription_display_name(uri, display_name):
+ parts=urllib.parse.urlsplit(uri)
+ return urllib.parse.urlunsplit((parts.scheme,parts.netloc,parts.path,parts.query,urllib.parse.quote(display_name,safe='')))
+
 def fetch_main_subscription(source_url):
  parsed=urlparse(source_url)
  panel=urlparse((STATE['settings'].get('panel_url') or '').strip())
@@ -500,7 +530,8 @@ def independent_subscription(token):
   except Exception as e:
    log('main subscription sync failed: '+str(e)[:180])
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
- combined=list(dict.fromkeys(upstream+manual))
+ display_name=subscription_display_name(owner['username'])
+ combined=list(dict.fromkeys(apply_subscription_display_name(x,display_name) for x in upstream+manual))
  if not combined: return Response('No active configurations',404,mimetype='text/plain')
  content='\n'.join(combined)
  data=base64.b64encode(content.encode()).decode()
