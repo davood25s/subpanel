@@ -78,7 +78,29 @@ def worker():
     try:unsync(n,c);c["remote_off"]=True;log("غیرفعال‌سازی خودکار "+c["username"])
     except Exception as e:log("disable error "+str(e))
 BASE="""<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{title}}</title><style>
-@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">مدیریت کاربران پنل اصلی سوکوت</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
+@import url('https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap');:root{--bg:#080d19;--card:#121d32;--line:#2a3b58;--muted:#9aabc5;--txt:#edf3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% 0,#20365d,transparent 43%),var(--bg);color:var(--txt);font-family:Vazirmatn,sans-serif}a{color:#b5caff;text-decoration:none}.wrap{max-width:1200px;margin:auto;padding:22px}.top,.nav,.actions{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}.brand{font-size:24px;font-weight:800}.nav a{padding:8px 11px;border:1px solid var(--line);border-radius:10px}.muted,.hint{color:var(--muted)}.small,.hint{font-size:12px}.card{background:linear-gradient(145deg,#172540,#10182a);border:1px solid var(--line);border-radius:16px;padding:18px;margin:14px 0}.grid,.formgrid,.inbounds{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}.stat{font-size:28px;font-weight:800}.btn,button{border:0;border-radius:10px;padding:10px 14px;background:linear-gradient(120deg,#557aff,#795cf5);color:white;font:600 14px Vazirmatn;cursor:pointer}.secondary{background:#293956}.danger{background:#a83d59}input,select,textarea{width:100%;background:#0b1427;border:1px solid #30415f;color:var(--txt);border-radius:10px;padding:11px;font:14px Vazirmatn;margin:5px 0 12px}input[type=checkbox]{width:auto}label{font-size:13px;color:#c3cee0}table{width:100%;border-collapse:collapse}th,td{text-align:right;padding:10px;border-bottom:1px solid var(--line);font-size:13px}th{color:#aabbd6}.flash{background:#193d37;border:1px solid #276b5c;padding:10px;border-radius:10px;margin:10px 0}.pill{background:#1c403a;color:#78e6bd;border-radius:30px;padding:3px 9px}.break{direction:ltr;text-align:left;overflow-wrap:anywhere}.inbound{padding:10px;border:1px solid var(--line);border-radius:10px;background:#0b1427}.login{max-width:420px;margin:10vh auto}@media(max-width:650px){.wrap{padding:12px}table{display:block;overflow:auto}}
+/* SUKOT visual refresh */
+:root{--bg:#070b14;--card:#101a2d;--line:#263958;--muted:#93a8c8;--txt:#f2f6ff;--accent:#7c8cff;--cyan:#44d8d0}
+body{background:radial-gradient(900px 500px at 100% -10%,#253b70 0%,transparent 62%),radial-gradient(700px 420px at 0% 30%,#142b3b 0%,transparent 65%),#070b14}
+.wrap{max-width:1320px;padding:28px 22px}
+.top{padding:14px 0 22px;border-bottom:1px solid #24334d;margin-bottom:22px}
+.brand{letter-spacing:.4px;font-size:27px;background:linear-gradient(90deg,#fff,#a9bcff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.brand:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:linear-gradient(135deg,#53e0d2,#7889ff);margin-left:10px;box-shadow:0 0 22px #6e8cff}
+.nav{gap:8px}.nav a{border-color:#2b3c5b;background:#111d31;padding:9px 14px;transition:.2s}.nav a:hover{background:#243655;border-color:#7189ff;color:white}
+.card{background:linear-gradient(145deg,rgba(22,36,61,.96),rgba(12,20,35,.98));border:1px solid #293c5e;border-radius:20px;padding:22px;margin:16px 0;box-shadow:0 14px 38px #02061155}
+h2,h3,h4{letter-spacing:-.3px}h2{font-size:25px}h3{font-size:19px}
+.grid{grid-template-columns:repeat(auto-fit,minmax(210px,1fr))}
+.stat{font-size:32px;color:#f3f6ff}.stat-label{color:#9fb1d0;font-size:13px}
+.btn,button{background:linear-gradient(120deg,#627cff,#8064ef);box-shadow:0 6px 18px #5d70ed33;transition:transform .15s,filter .15s}.btn:hover,button:hover{filter:brightness(1.12);transform:translateY(-1px)}
+.secondary{background:#253957;box-shadow:none}.danger{background:#a83d59}
+input,select,textarea{background:#091426;border-color:#2a3d5e}input:focus,select:focus,textarea:focus{outline:1px solid #7189ff;border-color:#7189ff}
+table{border-collapse:separate;border-spacing:0 6px}th{font-size:12px;color:#9fb2d3}td{background:#0d192c;border:0;padding:13px 11px}td:first-child{border-radius:0 10px 10px 0}td:last-child{border-radius:10px 0 0 10px}
+.pill{display:inline-block;background:#123e3b;color:#75e8c6;border:1px solid #22645a;padding:4px 11px}
+.flash{background:#123a35;border-color:#267b69;color:#baf8e7}
+.kpi{min-height:126px;display:flex;flex-direction:column;justify-content:center;gap:7px}.kpi .stat{font-size:29px}.sub-link{background:#071224;border:1px dashed #536b99;border-radius:13px;padding:14px;direction:ltr;text-align:left;overflow-wrap:anywhere;color:#b9d0ff}
+.user-row:hover td{background:#152744}
+@media(max-width:650px){.wrap{padding:12px}.top{align-items:flex-start}.brand{font-size:23px}.nav{width:100%}.nav a{font-size:12px;padding:7px 9px}.card{padding:16px;border-radius:16px}td,th{white-space:nowrap}}
+</style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">SUKOT-CORE</span></div><div class="muted small">مدیریت کاربران پنل اصلی سوکوت</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال سوکوت</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
 def page(body,title="Sukot SubPanel"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
 def health():return jsonify(status="ok",storage="memory",core=CORE)
@@ -93,7 +115,13 @@ def logout():session.clear();return redirect("/login")
 @app.get("/")
 @admin
 def home():
- return page('<div class="card"><h2>مدیریت پنل سوکوت</h2><p class="hint">اتصال مستقیم به پنل اصلی برقرار می‌شود؛ برای ساخت و مدیریت کاربران نیازی به افزودن Node نیست.</p><a class="btn" href="/panel-users">مشاهده کاربران</a> <a class="btn secondary" href="/panel-users/new">ساخت کاربر جدید</a></div><div class="card"><h3>اتصال پنل اصلی</h3><p class="hint">آدرس پنل و API Key را از این بخش مدیریت کن.</p><a class="btn secondary" href="/connect">تنظیم اتصال سوکوت</a></div>',"داشبورد")
+ try:
+  data=panel_api("GET","/api/users"); users=list_payload(data,"users")
+  total=len(users); used=sum(int(u.get("used_traffic") or 0) for u in users); limited=sum(1 for u in users if (u.get("status") or "").lower()=="active")
+  quota=sum(int(u.get("data_limit") or 0) for u in users)
+  stats=f'<div class="grid"><div class="card kpi"><div class="stat-label">کل کاربران</div><div class="stat">{total}</div></div><div class="card kpi"><div class="stat-label">کاربران فعال</div><div class="stat">{limited}</div></div><div class="card kpi"><div class="stat-label">مصرف ثبت‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">مجموع سقف پلن‌ها</div><div class="stat">{fmt(quota) if quota else "نامحدود / تعریف‌نشده"}</div></div></div>'
+ except Exception as e: stats=f'<div class="card"><p>برای نمایش آمار، اتصال پنل اصلی را بررسی کن.</p><p class="hint">{str(e)[:180]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>'
+ return page(f'<div class="card"><div class="top"><div><h2>خوش آمدی به SUKOT</h2><p class="hint">مرکز مدیریت اشتراک‌ها و کاربران پنل سوکوت</p></div><a class="btn" href="/panel-users/new">＋ ساخت کاربر</a></div>{stats}<div class="grid"><div class="card"><h3>مدیریت کاربران</h3><p class="hint">جست‌وجو، مشاهده مصرف، ویرایش حجم و تاریخ انقضا و مدیریت اشتراک.</p><a class="btn" href="/panel-users">ورود به کاربران</a></div><div class="card"><h3>اتصال اصلی</h3><p class="hint">اتصال امن با آدرس پنل و API Key.</p><a class="btn secondary" href="/connect">تنظیم اتصال سوکوت</a></div></div></div>',"داشبورد")
 
 @app.route("/settings",methods=["GET","POST"])
 @admin
@@ -311,10 +339,49 @@ def panel_users():
  try:
   data=panel_api("GET","/api/users")
   users=list_payload(data,"users")
-  rows="".join(f'<tr><td>{u.get("username","")}</td><td>{u.get("status","")}</td><td>{fmt(u.get("used_traffic",0))}</td><td>{fmt(u.get("data_limit",0)) if u.get("data_limit") else "نامحدود"}</td><td class="break">{u.get("subscription_url","")}</td></tr>' for u in users)
-  return page(f'<div class="card"><div class="top"><h3>کاربران پنل اصلی سوکوت</h3><a class="btn" href="/panel-users/new">ساخت کاربر</a></div><table><tr><th>شناسه</th><th>وضعیت</th><th>مصرف</th><th>سقف</th><th>اشتراک</th></tr>{rows or "<tr><td colspan=5>کاربری پیدا نشد</td></tr>"}</table><p class="hint">فهرست مستقیم از API پنل اصلی دریافت شده است.</p></div>',"کاربران سوکوت")
+  rows=""
+  for u in users:
+   username=str(u.get("username","")); used=int(u.get("used_traffic") or 0); limit=int(u.get("data_limit") or 0)
+   left=max(0,limit-used) if limit else None
+   status=str(u.get("status","unknown")); status_fa={"active":"فعال","disabled":"غیرفعال","limited":"محدود","expired":"منقضی","on_hold":"در انتظار"}.get(status.lower(),status)
+   rows+=f'<tr class="user-row"><td><b>{username}</b></td><td><span class="pill">{status_fa}</span></td><td>{fmt(used)}</td><td>{fmt(limit) if limit else "نامحدود"}</td><td>{fmt(left) if left is not None else "—"}</td><td><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">مدیریت کاربر ←</a></td></tr>'
+  return page(f'<div class="card"><div class="top"><div><h2>کاربران SUKOT</h2><p class="hint">مدیریت کامل اشتراک‌ها، حجم و کانفیگ هر کاربر</p></div><a class="btn" href="/panel-users/new">＋ کاربر جدید</a></div><input id="userSearch" placeholder="جست‌وجوی نام کاربر..." oninput="let q=this.value.toLowerCase();document.querySelectorAll('.user-row').forEach(r=>r.style.display=r.innerText.toLowerCase().includes(q)?'':'none')"><div style="overflow:auto"><table><tr><th>کاربر</th><th>وضعیت</th><th>مصرف‌شده</th><th>سقف حجم</th><th>باقی‌مانده</th><th>مدیریت</th></tr>{rows or "<tr><td colspan=6>کاربری پیدا نشد</td></tr>"}</table></div><p class="hint">آمار از API پنل اصلی دریافت می‌شود و اطلاعات ساختگی یا محلی نیست.</p></div>',"کاربران سوکوت")
  except Exception as e:
   return page(f'<div class="card"><h3>دریافت کاربران ممکن نشد</h3><p>{str(e)[:300]}</p><a class="btn" href="/connect">تنظیم اتصال</a></div>',"کاربران سوکوت")
+
+@app.route("/panel-users/<path:username>",methods=["GET","POST"])
+@admin
+def panel_user_detail(username):
+ try:
+  path="/api/user/by-username/"+quote(username,safe="")
+  u=panel_api("GET",path)
+  if not isinstance(u,dict): raise ValueError("پاسخ اطلاعات کاربر معتبر نیست.")
+  if request.method=="POST":
+   action=request.form.get("action")
+   if action=="save":
+    gb=float(request.form.get("data_limit_gb") or 0)
+    if gb<0: raise ValueError("حجم نمی‌تواند منفی باشد.")
+    exp=request.form.get("expire","").strip()
+    payload={"data_limit":int(gb*1024**3),"status":request.form.get("status","active"),"note":request.form.get("note","")}
+    if exp:
+     payload["expire"]=datetime.strptime(exp,"%Y-%m-%d").replace(tzinfo=timezone.utc).isoformat()
+    else: payload["expire"]=0
+    panel_api("PUT","/api/user/"+quote(username,safe=""),payload)
+    flash("تنظیمات کاربر در پنل اصلی ذخیره شد.")
+   elif action=="reset":
+    panel_api("POST","/api/user/"+quote(username,safe="")+"/reset")
+    flash("مصرف کاربر در پنل اصلی صفر شد.")
+   return redirect("/panel-users/"+quote(username,safe=""))
+  used=int(u.get("used_traffic") or 0); limit=int(u.get("data_limit") or 0); left=max(0,limit-used) if limit else None
+  exp=u.get("expire") or ""; exp_date=str(exp)[:10] if exp else ""
+  sub=str(u.get("subscription_url") or "")
+  if sub and not sub.startswith(("https://","http://")): sub=STATE["settings"].get("panel_url","").rstrip("/")+"/"+sub.lstrip("/")
+  pset=u.get("proxy_settings") or {}; protocols=[k for k,v in pset.items() if v]
+  protocol_cards="".join(f'<div class="inbound"><b>{k.upper()}</b><p class="hint">این پروتکل در اشتراک این کاربر فعال است.</p></div>' for k in protocols) or '<p class="hint">اطلاعات پروتکل در پاسخ API ارائه نشده؛ لینک اشتراک اصلی، کانفیگ‌های فعال را ارائه می‌کند.</p>'
+  status=str(u.get("status","active")); statuses="".join(f'<option value="{v}" {"selected" if status==v else ""}>{label}</option>' for v,label in [("active","فعال"),("disabled","غیرفعال"),("on_hold","در انتظار"),("limited","محدود")])
+  return page(f'<div class="card"><div class="top"><div><h2>{username}</h2><p class="hint">صفحه اختصاصی مدیریت اشتراک</p></div><a class="btn secondary" href="/panel-users">بازگشت به کاربران</a></div><div class="grid"><div class="card kpi"><div class="stat-label">مصرف‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">حجم کل</div><div class="stat">{fmt(limit) if limit else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">باقی‌مانده</div><div class="stat">{fmt(left) if left is not None else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">وضعیت</div><div class="stat">{status}</div></div></div><h3>لینک اختصاصی اشتراک</h3><div class="sub-link">{sub or "لینک اشتراک در پاسخ API موجود نیست"}</div><p><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})" {"disabled" if not sub else ""}>کپی لینک اشتراک</button> {"<a class=btn href="+json.dumps(sub)+" target=_blank>باز کردن اشتراک</a>" if sub else ""}</p></div><div class="card"><h3>ویرایش حجم و وضعیت</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>حجم کل (GB) — صفر یعنی نامحدود</label><input name="data_limit_gb" type="number" step="0.1" min="0" value="{limit/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expire" type="date" value="{exp_date}"></div><div><label>وضعیت کاربر</label><select name="status">{statuses}</select></div></div><label>یادداشت</label><textarea name="note">{u.get("note") or ""}</textarea><button>ذخیره تغییرات در پنل اصلی</button></form><form method="post" onsubmit="return confirm('مصرف این کاربر صفر شود؟')"><input type="hidden" name="action" value="reset"><button class="secondary">صفر کردن مصرف</button></form></div><div class="card"><h3>کانفیگ‌های این اشتراک</h3><p class="hint">کانفیگ‌های کامل و به‌روز از لینک اشتراک اختصاصی خود کاربر دریافت می‌شوند. این پنل اطلاعات Host و تنظیمات Core را حدس نمی‌زند.</p><div class="inbounds">{protocol_cards}</div>{("<a class=btn href="+json.dumps(sub)+" target=_blank>مشاهده کانفیگ‌های اشتراک</a>") if sub else ""}</div>',"مدیریت اشتراک")
+ except Exception as e:
+  return page(f'<div class="card"><h3>دریافت اطلاعات کاربر ناموفق بود</h3><p>{str(e)[:300]}</p><a class="btn" href="/panel-users">بازگشت</a></div>',"خطای کاربر")
 
 @app.route("/panel-users/new",methods=["GET","POST"])
 @admin
@@ -332,7 +399,7 @@ def panel_user_new():
    log("user created in Sukot panel: "+username)
    sub=(result or {}).get("subscription_url","")
    flash("کاربر در پنل اصلی سوکوت ساخته شد." + ((" لینک اشتراک: "+sub) if sub else ""))
-   return redirect("/panel-users")
+   return redirect("/panel-users/"+quote(username,safe=""))
   except Exception as e: flash("ساخت کاربر ناموفق: "+str(e)[:250])
  opts="".join(f'<option value="{t.get("id")}">{t.get("name","Template #"+str(t.get("id")))}</option>' for t in templates)
  return page(f'<div class="card"><h3>ساخت کاربر در Sukot-Core</h3><p class="hint">کاربر مستقیماً در پنل اصلی ساخته می‌شود و تنظیمات حجم، انقضا و گروه‌ها از Template انتخابی به ارث می‌رسد.</p><form method="post"><label>شناسه کاربر</label><input name="username" required minlength="3" maxlength="64"><label>پلن / Template</label><select name="template_id" required>{opts or "<option value=\"\">هیچ Templateای در پنل پیدا نشد</option>"}</select><label>یادداشت</label><textarea name="note"></textarea><button {"disabled" if not templates else ""}>ساخت کاربر در پنل سوکوت</button></form></div>',"ساخت کاربر")
