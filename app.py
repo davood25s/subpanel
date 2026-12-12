@@ -105,7 +105,7 @@ table{border-collapse:separate;border-spacing:0 6px}th{font-size:12px;color:#9fb
 </style></head><body><div class="wrap"><div class="top"><div><div class="brand">◈ {{site}} <span class="muted small">مشتی</span></div><div class="muted small">مدیریت کاربران پنل اصلی مشتی</div></div>{% if session.get('admin') %}<div class="nav"><a href="/">داشبورد</a><a href="/panel-users">کاربران</a><a href="/connect">اتصال مشتی</a><a href="/settings">تنظیمات</a><a href="/logs">گزارش</a><a href="/logout">خروج</a></div>{% endif %}</div>{% for m in get_flashed_messages() %}<div class="flash">{{m}}</div>{% endfor %}{{body|safe}}</div></body></html>"""
 def page(body,title="مشتی"):return render_template_string(BASE,body=body,title=title,site=STATE["settings"]["site_name"])
 @app.get("/health")
-def health():return jsonify(status="ok",storage="sqlite_subscriptions_ram_credentials",core=CORE)
+def health():return jsonify(status="ok",storage="sqlite_panels_and_subscriptions",core=CORE)
 @app.route("/login",methods=["GET","POST"])
 def login():
  if request.method=="POST":
@@ -410,6 +410,9 @@ def connect_sukot():
   name=request.form.get("name","").strip()[:80]; base=request.form.get("panel_url","").strip().rstrip("/"); key=request.form.get("panel_api_key","").strip()
   try:
    if not name or not base or not key: raise ValueError("نام، آدرس و API Key الزامی است.")
+   if not pid:
+    default_panel=get_panel("default")
+    if not default_panel.get("panel_api_key"): pid="default"
    test={"id":pid or uuid.uuid4().hex[:16],"name":name,"panel_url":base,"panel_api_key":key}
    panel_api_direct(test)
    with db() as con:
