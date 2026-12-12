@@ -1,4 +1,4 @@
-import os,re,uuid,time,base64,secrets,asyncio,threading,json,urllib.request,urllib.error,urllib.parse
+import os,re,uuid,time,base64,secrets,asyncio,threading,json,hashlib,html,urllib.request,urllib.error,urllib.parse
 from datetime import datetime,timezone
 from functools import wraps
 from urllib.parse import urlparse,quote
@@ -345,6 +345,7 @@ def init_db():
   cols={r[1] for r in con.execute('PRAGMA table_info(subscriptions)').fetchall()}
   if 'source_url' not in cols: con.execute('ALTER TABLE subscriptions ADD COLUMN source_url TEXT')
   con.execute('CREATE TABLE IF NOT EXISTS subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
+  con.execute('CREATE TABLE IF NOT EXISTS subscription_name_overrides (username TEXT NOT NULL, config_key TEXT NOT NULL, custom_name TEXT NOT NULL, PRIMARY KEY(username,config_key))')
 def subscription_token(username):
  with db() as con:
   row=con.execute('SELECT token FROM subscriptions WHERE username=?',(username,)).fetchone()
@@ -430,36 +431,72 @@ def panel_user_detail(username):
 @admin
 def panel_user_configs(username):
  try:
-  panel_api('GET','/api/user/by-username/'+quote(username,safe=''))
+  detail=panel_api('GET','/api/user/by-username/'+quote(username,safe=''))
+  if not isinstance(detail,dict): raise ValueError('اطلاعات کاربر معتبر نیست.')
+  with db() as con:
+   owner=con.execute('SELECT source_url FROM subscriptions WHERE username=?',(username,)).fetchone()
+  source_url=(owner['source_url'] if owner else '') or str(detail.get('subscription_url') or '')
+  if source_url and not source_url.startswith(('https://','http://')):
+   source_url=STATE['settings'].get('panel_url','').rstrip('/')+'/'+source_url.lstrip('/')
+  if source_url:
+   with db() as con: con.execute('UPDATE subscriptions SET source_url=? WHERE username=?',(source_url,username))
+  upstream=[]
+  upstream_error=''
+  if source_url:
+   try: upstream=fetch_main_subscription(source_url)
+   except Exception as e: upstream_error=str(e)[:160]
   if request.method=='POST':
    action=request.form.get('action','')
-   with db() as con:
-    if action=='add':
-     label=request.form.get('label','').strip()[:80]
-     uri=request.form.get('uri','').strip()
-     allowed=('vless://','vmess://','trojan://','ss://','ssr://','hysteria://','hysteria2://','tuic://','wireguard://')
-     if not label: raise ValueError('برای کانفیگ نام وارد کن.')
-     if not uri.lower().startswith(allowed): raise ValueError('نوع لینک کانفیگ پشتیبانی نمی‌شود.')
-     if any(ch.isspace() for ch in uri): raise ValueError('لینک کانفیگ نباید فاصله یا خط جدید داشته باشد.')
-     con.execute('INSERT INTO subscription_configs(username,label,uri,enabled,created_at) VALUES(?,?,?,?,?)',(username,label,uri,1,datetime.now(timezone.utc).isoformat()))
-     flash('کانفیگ به اشتراک مستقل مشتی اضافه شد.')
-    elif action=='toggle':
-     cid=int(request.form.get('id') or 0)
-     con.execute('UPDATE subscription_configs SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=? AND username=?',(cid,username))
-     flash('وضعیت کانفیگ تغییر کرد.')
-    elif action=='delete':
-     cid=int(request.form.get('id') or 0)
-     con.execute('DELETE FROM subscription_configs WHERE id=? AND username=?',(cid,username))
-     flash('کانفیگ حذف شد.')
+   if action=='add':
+    label=request.form.get('label','').strip()[:80]; uri=request.form.get('uri','').strip()
+    allowed=('vless://','vmess://','trojan://','ss://','ssr://','hysteria://','hysteria2://','tuic://','wireguard://')
+    if not label: raise ValueError('برای کانفیگ نام وارد کن.')
+    if not uri.lower().startswith(allowed): raise ValueError('نوع لینک کانفیگ پشتیبانی نمی‌شود.')
+    if any(ch.isspace() for ch in uri): raise ValueError('لینک کانفیگ نباید فاصله یا خط جدید داشته باشد.')
+    with db() as con: con.execute('INSERT INTO subscription_configs(username,label,uri,enabled,created_at) VALUES(?,?,?,?,?)',(username,label,uri,1,datetime.now(timezone.utc).isoformat()))
+    flash('کانفیگ دستی اضافه شد.')
+   elif action=='toggle':
+    cid=int(request.form.get('id') or 0)
+    with db() as con: con.execute('UPDATE subscription_configs SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=? AND username=?',(cid,username))
+    flash('وضعیت کانفیگ تغییر کرد.')
+   elif action=='delete':
+    cid=int(request.form.get('id') or 0)
+    with db() as con: con.execute('DELETE FROM subscription_configs WHERE id=? AND username=?',(cid,username))
+    flash('کانفیگ حذف شد.')
+   elif action=='rename':
+    key=request.form.get('config_key','')
+    custom=request.form.get('custom_name','').strip()[:100]
+    valid={hashlib.sha256(x.encode()).hexdigest() for x in upstream}
+    with db() as con:
+     manual_rows=con.execute('SELECT uri FROM subscription_configs WHERE username=?',(username,)).fetchall()
+     valid.update(hashlib.sha256(x['uri'].encode()).hexdigest() for x in manual_rows)
+     if key not in valid: raise ValueError('کانفیگ برای تغییر نام پیدا نشد؛ صفحه را تازه‌سازی کن.')
+     if custom: con.execute('INSERT INTO subscription_name_overrides(username,config_key,custom_name) VALUES(?,?,?) ON CONFLICT(username,config_key) DO UPDATE SET custom_name=excluded.custom_name',(username,key,custom))
+     else: con.execute('DELETE FROM subscription_name_overrides WHERE username=? AND config_key=?',(username,key))
+    flash('نام نمایشی ذخیره شد.' if custom else 'نام پیش‌فرض بازیابی شد.')
    return redirect('/panel-users/'+quote(username,safe='')+'/configs')
-  token=subscription_token(username)
-  base=STATE['settings'].get('public_base_url') or request.url_root.rstrip('/')
-  sub=base+'/s/'+token
-  with db() as con: configs=con.execute('SELECT id,label,uri,enabled FROM subscription_configs WHERE username=? ORDER BY id DESC',(username,)).fetchall()
-  rows=''.join(f'<tr><td>{x["label"]}</td><td class="break">{x["uri"]}</td><td>{"روشن" if x["enabled"] else "خاموش"}</td><td><form method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{x["id"]}"><button class="secondary">{"خاموش کردن" if x["enabled"] else "روشن کردن"}</button></form></td><td><form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{x["id"]}"><button class="danger">حذف</button></form></td></tr>' for x in configs)
-  return page(f'''<div class="card"><div class="top"><h2>کانفیگ‌های {username}</h2><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">بازگشت به کاربر</a></div><h3>لینک مستقل اشتراک مشتی</h3><div class="sub-link">{sub}</div><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک</button><p class="hint">فقط کانفیگ‌های روشن در خروجی اشتراک قرار می‌گیرند.</p></div><div class="card"><h3>افزودن کانفیگ V2Ray</h3><form method="post"><input type="hidden" name="action" value="add"><label>نام نمایشی</label><input name="label" required maxlength="80"><label>لینک کامل کانفیگ</label><textarea name="uri" rows="4" required placeholder="vless://... یا vmess://... یا trojan://..."></textarea><button>افزودن به اشتراک</button></form></div><div class="card"><h3>لیست کانفیگ‌ها</h3><div style="overflow:auto"><table><tr><th>نام</th><th>لینک</th><th>وضعیت</th><th>تغییر وضعیت</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>هنوز کانفیگی اضافه نشده است.</td></tr>"}</table></div></div>''','کانفیگ‌های اشتراک')
+  with db() as con:
+   manual=con.execute('SELECT id,label,uri,enabled FROM subscription_configs WHERE username=? ORDER BY id',(username,)).fetchall()
+   overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE username=?',(username,)).fetchall()}
+  token=subscription_token(username); base=STATE['settings'].get('public_base_url') or request.url_root.rstrip('/'); sub=base+'/s/'+token
+  entries=[]
+  all_uris=upstream+[x['uri'] for x in manual]
+  for idx,uri in enumerate(all_uris):
+   key=hashlib.sha256(uri.encode()).hexdigest()
+   default=f'Mashti [{username} | اطلاعات حجم و زمان]' if idx==0 else f'Mashti {idx}'
+   current=overrides.get(key,default)
+   source='پنل اصلی' if idx<len(upstream) else 'دستی'
+   manual_row=manual[idx-len(upstream)] if idx>=len(upstream) else None
+   enabled=(bool(manual_row['enabled']) if manual_row else True)
+   toggle_delete=''
+   if manual_row:
+    toggle_delete=f"""<td><form method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{manual_row['id']}"><button class="secondary">{"خاموش کردن" if enabled else "روشن کردن"}</button></form></td><td><form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{manual_row['id']}"><button class="danger">حذف</button></form></td>"""
+   else: toggle_delete='<td>—</td><td>—</td>'
+   entries.append(f"""<tr><td>{idx+1}</td><td>{source}</td><td class="break">{html.escape(uri[:150])}{'…' if len(uri)>150 else ''}</td><td><form method="post"><input type="hidden" name="action" value="rename"><input type="hidden" name="config_key" value="{key}"><input name="custom_name" maxlength="100" value="{html.escape(overrides.get(key,''),quote=True)}" placeholder="{html.escape(default,quote=True)}"><button class="secondary">ذخیره نام</button><span class="hint">خالی = پیش‌فرض: {html.escape(default)}</span></form><div class="hint">نام فعلی: {html.escape(current)}</div></td><td>{"روشن" if enabled else "خاموش"}</td>{toggle_delete}</tr>""")
+  warning=f'<p class="hint">دریافت کانفیگ‌های پنل اصلی ناموفق بود: {html.escape(upstream_error)}</p>' if upstream_error else ''
+  return page(f'''<div class="card"><div class="top"><h2>کانفیگ‌های {html.escape(username)}</h2><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">بازگشت به کاربر</a></div><h3>لینک اشتراک مشتی</h3><div class="sub-link">{html.escape(sub)}</div><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک</button><p class="hint">تمام کانفیگ‌های پنل اصلی و کانفیگ‌های دستی اینجا نمایش داده می‌شوند. برای هر مورد می‌توانی نام دلخواه ثبت کنی؛ خالی‌گذاشتن نام، پیش‌فرض را برمی‌گرداند.</p>{warning}</div><div class="card"><h3>افزودن کانفیگ دستی</h3><form method="post"><input type="hidden" name="action" value="add"><label>نام اولیه</label><input name="label" required maxlength="80"><label>لینک کامل کانفیگ</label><textarea name="uri" rows="4" required placeholder="vless://... یا vmess://... یا trojan://..."></textarea><button>افزودن کانفیگ</button></form></div><div class="card"><h3>همه کانفیگ‌ها ({len(entries)})</h3><div style="overflow:auto"><table><tr><th>#</th><th>منبع</th><th>لینک</th><th>نام دلخواه</th><th>وضعیت</th><th>فعال/غیرفعال</th><th>حذف</th></tr>{''.join(entries) or '<tr><td colspan=7>کانفیگی دریافت یا اضافه نشده است.</td></tr>'}</table></div></div>''','مدیریت کانفیگ‌ها')
  except Exception as e:
-  return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{str(e)[:250]}</p><a class="btn" href="/panel-users">بازگشت به کاربران</a></div>','خطا')
+  return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{html.escape(str(e)[:250])}</p><a class="btn" href="/panel-users">بازگشت</a></div>','خطا')
 
 def subscription_display_name(username):
  # First profile name includes live remaining quota and expiry information.
@@ -481,7 +518,7 @@ def subscription_display_name(username):
     if end.tzinfo is None: end=end.replace(tzinfo=timezone.utc)
    seconds=(end-datetime.now(timezone.utc)).total_seconds()
    days=f'{max(0,int((seconds+86399)//86400))}D'
-  return f'Mashti [{volume} | {days}]'
+  return f'Mashti [{username} | {volume} | {days}]'
  except Exception as e:
   log('subscription label lookup failed: '+str(e)[:140])
   return 'Mashti'
@@ -543,8 +580,11 @@ def independent_subscription(token):
    if not manual: return Response('Could not fetch the main panel subscription',502,mimetype='text/plain')
  display_name=subscription_display_name(owner['username'])
  renamed=[]
+ with db() as con:
+  overrides={x['config_key']:x['custom_name'] for x in con.execute('SELECT config_key,custom_name FROM subscription_name_overrides WHERE username=?',(owner['username'],)).fetchall()}
  for index,uri in enumerate(upstream+manual):
-  name=display_name if index==0 else f'Mashti {index}'
+  key=hashlib.sha256(uri.encode()).hexdigest()
+  name=overrides.get(key) or (display_name if index==0 else f'Mashti {index}')
   renamed.append(apply_subscription_display_name(uri,name))
  combined=list(dict.fromkeys(renamed))
  if not combined: return Response('No active configurations',404,mimetype='text/plain')
