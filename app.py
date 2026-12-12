@@ -316,6 +316,33 @@ def list_payload(obj,key):
  if isinstance(obj,dict): return obj.get(key) or obj.get("items") or []
  return []
 
+# Durable per-user subscription links and manually managed external configs.
+# Mount a Railway Volume at /data so this SQLite database survives deployments.
+try:
+ DATA_DIR=os.getenv('DATA_DIR','/data')
+ os.makedirs(DATA_DIR,exist_ok=True)
+except OSError:
+ DATA_DIR='/tmp/mushti-data'
+ os.makedirs(DATA_DIR,exist_ok=True)
+DB_PATH=os.path.join(DATA_DIR,'mushti.sqlite3')
+def db():
+ import sqlite3
+ con=sqlite3.connect(DB_PATH,timeout=20)
+ con.row_factory=sqlite3.Row
+ return con
+def init_db():
+ with db() as con:
+  con.execute('CREATE TABLE IF NOT EXISTS subscriptions (username TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL)')
+  con.execute('CREATE TABLE IF NOT EXISTS subscription_configs (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL, label TEXT NOT NULL, uri TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL)')
+def subscription_token(username):
+ with db() as con:
+  row=con.execute('SELECT token FROM subscriptions WHERE username=?',(username,)).fetchone()
+  if row:return row['token']
+  token=secrets.token_urlsafe(36)
+  con.execute('INSERT INTO subscriptions(username,token) VALUES(?,?)',(username,token))
+  return token
+init_db()
+
 @app.route("/connect",methods=["GET","POST"])
 @admin
 def connect_sukot():
@@ -374,14 +401,64 @@ def panel_user_detail(username):
    return redirect("/panel-users/"+quote(username,safe=""))
   used=int(u.get("used_traffic") or 0); limit=int(u.get("data_limit") or 0); left=max(0,limit-used) if limit else None
   exp=u.get("expire") or ""; exp_date=str(exp)[:10] if exp else ""
-  sub=str(u.get("subscription_url") or "")
-  if sub and not sub.startswith(("https://","http://")): sub=STATE["settings"].get("panel_url","").rstrip("/")+"/"+sub.lstrip("/")
+  panel_sub=str(u.get("subscription_url") or "")
+  if panel_sub and not panel_sub.startswith(("https://","http://")): panel_sub=STATE["settings"].get("panel_url","").rstrip("/")+"/"+panel_sub.lstrip("/")
+  token=subscription_token(username)
+  base=STATE["settings"].get("public_base_url") or request.url_root.rstrip("/")
+  sub=base+"/s/"+token
   pset=u.get("proxy_settings") or {}; protocols=[k for k,v in pset.items() if v]
   protocol_cards="".join(f'<div class="inbound"><b>{k.upper()}</b><p class="hint">این پروتکل در اشتراک این کاربر فعال است.</p></div>' for k in protocols) or '<p class="hint">اطلاعات پروتکل در پاسخ API ارائه نشده؛ لینک اشتراک اصلی، کانفیگ‌های فعال را ارائه می‌کند.</p>'
   status=str(u.get("status","active")); statuses="".join(f'<option value="{v}" {"selected" if status==v else ""}>{label}</option>' for v,label in [("active","فعال"),("disabled","غیرفعال"),("on_hold","در انتظار"),("limited","محدود")])
-  return page(f"""<div class="card"><div class="top"><div><h2>{username}</h2><p class="hint">صفحه اختصاصی مدیریت اشتراک</p></div><a class="btn secondary" href="/panel-users">بازگشت به کاربران</a></div><div class="grid"><div class="card kpi"><div class="stat-label">مصرف‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">حجم کل</div><div class="stat">{fmt(limit) if limit else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">باقی‌مانده</div><div class="stat">{fmt(left) if left is not None else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">وضعیت</div><div class="stat">{status}</div></div></div><h3>لینک اختصاصی اشتراک</h3><div class="sub-link">{sub or "لینک اشتراک در پاسخ API موجود نیست"}</div><p><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})" {"disabled" if not sub else ""}>کپی لینک اشتراک</button> {"<a class=btn href="+json.dumps(sub)+" target=_blank>باز کردن اشتراک</a>" if sub else ""}</p></div><div class="card"><h3>ویرایش حجم و وضعیت</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>حجم کل (GB) — صفر یعنی نامحدود</label><input name="data_limit_gb" type="number" step="0.1" min="0" value="{limit/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expire" type="date" value="{exp_date}"></div><div><label>وضعیت کاربر</label><select name="status">{statuses}</select></div></div><label>یادداشت</label><textarea name="note">{u.get("note") or ""}</textarea><button>ذخیره تغییرات در پنل اصلی</button></form><form method="post" onsubmit="return confirm('مصرف این کاربر صفر شود؟')"><input type="hidden" name="action" value="reset"><button class="secondary">صفر کردن مصرف</button></form></div><div class="card"><h3>کانفیگ‌های این اشتراک</h3><p class="hint">کانفیگ‌های کامل و به‌روز از لینک اشتراک اختصاصی خود کاربر دریافت می‌شوند. این پنل اطلاعات Host و تنظیمات Core را حدس نمی‌زند.</p><div class="inbounds">{protocol_cards}</div>{("<a class=btn href="+json.dumps(sub)+" target=_blank>مشاهده کانفیگ‌های اشتراک</a>") if sub else ""}</div>""","مدیریت اشتراک")
+  return page(f"""<div class="card"><div class="top"><div><h2>{username}</h2><p class="hint">صفحه اختصاصی مدیریت اشتراک</p></div><a class="btn secondary" href="/panel-users">بازگشت به کاربران</a></div><div class="grid"><div class="card kpi"><div class="stat-label">مصرف‌شده</div><div class="stat">{fmt(used)}</div></div><div class="card kpi"><div class="stat-label">حجم کل</div><div class="stat">{fmt(limit) if limit else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">باقی‌مانده</div><div class="stat">{fmt(left) if left is not None else "نامحدود"}</div></div><div class="card kpi"><div class="stat-label">وضعیت</div><div class="stat">{status}</div></div></div><h3>لینک اختصاصی اشتراک مشتی</h3><div class="sub-link">{sub}</div><p><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک اشتراک مشتی</button> <a class="btn" href="/panel-users/{quote(username,safe="")}/configs">مدیریت کانفیگ‌های اشتراک</a></p><p class="hint">این لینک مستقل از لینک اشتراک پنل اصلی است و فقط کانفیگ‌هایی را نمایش می‌دهد که در مشتی اضافه و فعال کرده‌ای.</p>{("<p class=hint>لینک اشتراک پنل اصلی: <span class=sub-link>"+panel_sub+"</span></p>") if panel_sub else ""}</div><div class="card"><h3>ویرایش حجم و وضعیت</h3><form method="post"><input type="hidden" name="action" value="save"><div class="formgrid"><div><label>حجم کل (GB) — صفر یعنی نامحدود</label><input name="data_limit_gb" type="number" step="0.1" min="0" value="{limit/1024**3:.2f}"></div><div><label>تاریخ انقضا</label><input name="expire" type="date" value="{exp_date}"></div><div><label>وضعیت کاربر</label><select name="status">{statuses}</select></div></div><label>یادداشت</label><textarea name="note">{u.get("note") or ""}</textarea><button>ذخیره تغییرات در پنل اصلی</button></form><form method="post" onsubmit="return confirm('مصرف این کاربر صفر شود؟')"><input type="hidden" name="action" value="reset"><button class="secondary">صفر کردن مصرف</button></form></div><div class="card"><h3>کانفیگ‌های این اشتراک</h3><p class="hint">کانفیگ‌های کامل و به‌روز از لینک اشتراک اختصاصی خود کاربر دریافت می‌شوند. این پنل اطلاعات Host و تنظیمات Core را حدس نمی‌زند.</p><div class="inbounds">{protocol_cards}</div>{("<a class=btn href="+json.dumps(sub)+" target=_blank>مشاهده کانفیگ‌های اشتراک</a>") if sub else ""}</div>""","مدیریت اشتراک")
  except Exception as e:
   return page(f'<div class="card"><h3>دریافت اطلاعات کاربر ناموفق بود</h3><p>{str(e)[:300]}</p><a class="btn" href="/panel-users">بازگشت</a></div>',"خطای کاربر")
+
+@app.route('/panel-users/<path:username>/configs',methods=['GET','POST'])
+@admin
+def panel_user_configs(username):
+ try:
+  panel_api('GET','/api/user/by-username/'+quote(username,safe=''))
+  if request.method=='POST':
+   action=request.form.get('action','')
+   with db() as con:
+    if action=='add':
+     label=request.form.get('label','').strip()[:80]
+     uri=request.form.get('uri','').strip()
+     allowed=('vless://','vmess://','trojan://','ss://','ssr://','hysteria://','hysteria2://','tuic://','wireguard://')
+     if not label: raise ValueError('برای کانفیگ نام وارد کن.')
+     if not uri.lower().startswith(allowed): raise ValueError('نوع لینک کانفیگ پشتیبانی نمی‌شود.')
+     if any(ch.isspace() for ch in uri): raise ValueError('لینک کانفیگ نباید فاصله یا خط جدید داشته باشد.')
+     con.execute('INSERT INTO subscription_configs(username,label,uri,enabled,created_at) VALUES(?,?,?,?,?)',(username,label,uri,1,datetime.now(timezone.utc).isoformat()))
+     flash('کانفیگ به اشتراک مستقل مشتی اضافه شد.')
+    elif action=='toggle':
+     cid=int(request.form.get('id') or 0)
+     con.execute('UPDATE subscription_configs SET enabled=CASE enabled WHEN 1 THEN 0 ELSE 1 END WHERE id=? AND username=?',(cid,username))
+     flash('وضعیت کانفیگ تغییر کرد.')
+    elif action=='delete':
+     cid=int(request.form.get('id') or 0)
+     con.execute('DELETE FROM subscription_configs WHERE id=? AND username=?',(cid,username))
+     flash('کانفیگ حذف شد.')
+   return redirect('/panel-users/'+quote(username,safe='')+'/configs')
+  token=subscription_token(username)
+  base=STATE['settings'].get('public_base_url') or request.url_root.rstrip('/')
+  sub=base+'/s/'+token
+  with db() as con: configs=con.execute('SELECT id,label,uri,enabled FROM subscription_configs WHERE username=? ORDER BY id DESC',(username,)).fetchall()
+  rows=''.join(f'<tr><td>{x["label"]}</td><td class="break">{x["uri"]}</td><td>{"روشن" if x["enabled"] else "خاموش"}</td><td><form method="post"><input type="hidden" name="action" value="toggle"><input type="hidden" name="id" value="{x["id"]}"><button class="secondary">{"خاموش کردن" if x["enabled"] else "روشن کردن"}</button></form></td><td><form method="post"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="{x["id"]}"><button class="danger">حذف</button></form></td></tr>' for x in configs)
+  return page(f'''<div class="card"><div class="top"><h2>کانفیگ‌های {username}</h2><a class="btn secondary" href="/panel-users/{quote(username,safe="")}">بازگشت به کاربر</a></div><h3>لینک مستقل اشتراک مشتی</h3><div class="sub-link">{sub}</div><button class="secondary" onclick="navigator.clipboard.writeText({json.dumps(sub)})">کپی لینک</button><p class="hint">فقط کانفیگ‌های روشن در خروجی اشتراک قرار می‌گیرند.</p></div><div class="card"><h3>افزودن کانفیگ V2Ray</h3><form method="post"><input type="hidden" name="action" value="add"><label>نام نمایشی</label><input name="label" required maxlength="80"><label>لینک کامل کانفیگ</label><textarea name="uri" rows="4" required placeholder="vless://... یا vmess://... یا trojan://..."></textarea><button>افزودن به اشتراک</button></form></div><div class="card"><h3>لیست کانفیگ‌ها</h3><div style="overflow:auto"><table><tr><th>نام</th><th>لینک</th><th>وضعیت</th><th>تغییر وضعیت</th><th>حذف</th></tr>{rows or "<tr><td colspan=5>هنوز کانفیگی اضافه نشده است.</td></tr>"}</table></div></div>''','کانفیگ‌های اشتراک')
+ except Exception as e:
+  return page(f'<div class="card"><h3>مدیریت کانفیگ ناموفق بود</h3><p>{str(e)[:250]}</p><a class="btn" href="/panel-users">بازگشت به کاربران</a></div>','خطا')
+
+@app.get('/s/<token>')
+def independent_subscription(token):
+ with db() as con:
+  owner=con.execute('SELECT username FROM subscriptions WHERE token=?',(token,)).fetchone()
+  if not owner: abort(404)
+  rows=con.execute('SELECT uri FROM subscription_configs WHERE username=? AND enabled=1 ORDER BY id',(owner['username'],)).fetchall()
+ if not rows: return Response('No active configurations',404,mimetype='text/plain')
+ content='\n'.join(x['uri'] for x in rows)
+ data=base64.b64encode(content.encode()).decode()
+ title=base64.b64encode(('مشتی '+owner['username']).encode()).decode()
+ return Response(data,mimetype='text/plain',headers={'profile-title':'base64: '+title,'Cache-Control':'no-store','profile-update-interval':'6'})
 
 @app.route("/panel-users/new",methods=["GET","POST"])
 @admin
