@@ -415,6 +415,7 @@ def connect_sukot():
    with db() as con:
     if pid: con.execute("UPDATE panels SET name=?,panel_url=?,panel_api_key=? WHERE id=?",(name,base,key,pid))
     else: con.execute("INSERT INTO panels VALUES(?,?,?,?,?)",(test["id"],name,base,key,datetime.now(timezone.utc).isoformat()))
+   session["active_panel_id"]=test["id"]
    flash("اتصال تست شد و پنل ذخیره شد.")
   except Exception as e: flash("اتصال ناموفق: "+str(e)[:220])
   return redirect("/connect")
