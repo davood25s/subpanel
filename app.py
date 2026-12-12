@@ -202,7 +202,32 @@ def client_detail(cid):
   if uri:uris.append(uri)
   forms+=f'<div class="card"><h4>{tag}</h4><form method="post"><input type="hidden" name="action" value="conn"><input type="hidden" name="tag" value="{tag}"><div class="formgrid"><div><label>Host عمومی</label><input name="host" value="{cfg.get("host","")}" required></div><div><label>Port</label><input name="port" type="number" value="{cfg.get("port",default)}"></div><div><label>Transport</label><select name="network"><option value="ws">WebSocket</option><option value="tcp">TCP</option><option value="grpc">gRPC</option><option value="httpupgrade">HTTPUpgrade</option></select></div><div><label>Security</label><select name="security"><option value="tls">TLS</option><option value="none">None</option><option value="reality">Reality</option></select></div><div><label>Path</label><input name="path" value="{cfg.get("path","/")}"></div><div><label>WS Host</label><input name="ws_host" value="{cfg.get("ws_host","")}"></div><div><label>SNI</label><input name="sni" value="{cfg.get("sni","")}"></div></div><button>ذخیره اتصال</button></form>{("<p class=break>"+uri+"</p>") if uri else "<p class=hint>برای تولید لینک، Host را وارد و ذخیره کن.</p>"}</div>'
  links="\n".join(uris)
- return page(f'<div class="card"><h3>{c["username"]}</h3><p class="break">{sub}</p><button class="secondary" onclick="navigator.clipboard.writeText(\'{sub}\')">کپی اشتراک</button><p>مصرف: {fmt(c["used"])} | سقف: {fmt(c["quota"]) if c["quota"] else "نامحدود"} | {"فعال" if active(c) else "غیرفعال"}</p><form method="post"><input type="hidden" name="action" value="refresh"><button class="secondary">تازه‌سازی آمار</button></form></div><div class="card"><h3>تنظیمات کاربر</h3><form method="post"><input type="hidden" name="action" value="save"><label>نام</label><input name="name" value="{c["name"]}"><label>حجم GB</label><input name="quota" type="number" step=".1" value="{c["quota"]/1024**3:.2f}"><label>انقضا</label><input name="expires" type="date" value="{ex}"><label><input type="checkbox" name="enabled" {"checked" if c["enabled"] else ""}> فعال</label><textarea name="note">{c["note"]}</textarea><button>ذخیره و Sync</button></form></div><h3>تولید کانفیگ</h3><p class="hint">Host، TLS، path و SNI را مطابق پیکربندی واقعی Core وارد کن؛ این مقادیر از tag و port قابل حدس نیستند.</p>{forms}<div class="card"><h3>کانفیگ‌های اشتراک</h3><textarea readonly rows="6">{links}</textarea><button class="secondary" onclick="navigator.clipboard.writeText(document.querySelector('textarea[readonly]').value)">کپی کانفیگ‌ها</button></div><div class="card"><form method="post" onsubmit="return confirm(\'کاربر حذف شود؟\')"><input type="hidden" name="action" value="delete"><button class="danger">حذف کاربر از Node</button></form></div>',"مدیریت کاربر")
+ body = f"""
+<div class="card">
+<h3>{c["username"]}</h3>
+<p class="break">{sub}</p>
+<button class="secondary" onclick="navigator.clipboard.writeText('{sub}')">کپی اشتراک</button>
+<p>مصرف: {fmt(c["used"])} | سقف: {fmt(c["quota"]) if c["quota"] else "نامحدود"} | {"فعال" if active(c) else "غیرفعال"}</p>
+<form method="post"><input type="hidden" name="action" value="refresh"><button class="secondary">تازه‌سازی آمار</button></form>
+</div>
+<div class="card"><h3>تنظیمات کاربر</h3>
+<form method="post">
+<input type="hidden" name="action" value="save">
+<label>نام</label><input name="name" value="{c["name"]}">
+<label>حجم GB</label><input name="quota" type="number" step=".1" value="{c["quota"]/1024**3:.2f}">
+<label>انقضا</label><input name="expires" type="date" value="{ex}">
+<label><input type="checkbox" name="enabled" {"checked" if c["enabled"] else ""}> فعال</label>
+<textarea name="note">{c["note"]}</textarea><button>ذخیره و Sync</button>
+</form></div>
+<h3>تولید کانفیگ</h3>
+<p class="hint">Host، TLS، path و SNI را مطابق پیکربندی واقعی Core وارد کن؛ این مقادیر از tag و port قابل حدس نیستند.</p>
+{forms}
+<div class="card"><h3>کانفیگ‌های اشتراک</h3><textarea readonly rows="6">{links}</textarea>
+<button class="secondary" onclick="navigator.clipboard.writeText(document.querySelector('textarea[readonly]').value)">کپی کانفیگ‌ها</button></div>
+<div class="card"><form method="post" onsubmit="return confirm('کاربر حذف شود؟')">
+<input type="hidden" name="action" value="delete"><button class="danger">حذف کاربر از Node</button></form></div>
+"""
+ return page(body, "مدیریت کاربر")
 @app.get("/sub/<token>")
 def subscription(token):
  c=next((x for x in STATE["clients"].values() if secrets.compare_digest(x["token"],token)),None)
