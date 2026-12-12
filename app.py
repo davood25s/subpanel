@@ -215,6 +215,7 @@ def logs():
  return page(f'<div class="card"><h3>گزارش‌ها</h3><table><tr><th>زمان</th><th>رویداد</th></tr>{rows}</table></div>',"گزارش")
 @app.errorhandler(404)
 def nf(e):return page('<div class="card">صفحه پیدا نشد <a href="/">بازگشت</a></div>',"404"),404
+threading.Thread(target=worker,daemon=True).start()
+
 if __name__=="__main__":
- threading.Thread(target=worker,daemon=True).start()
  app.run(host="0.0.0.0",port=8080)
